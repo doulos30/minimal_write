@@ -21,7 +21,8 @@ class PersistenceTests(unittest.TestCase):
 
     def test_chunk_survives_a_new_session(self) -> None:
         session = WritingSession(self.repository)
-        session.create_chunk()
+        created = session.create_chunk()
+        created_at = created.created_at
         session.update_title("Opening")
         session.finish_title()
         session.update_body("The first line.")
@@ -30,6 +31,7 @@ class PersistenceTests(unittest.TestCase):
 
         self.assertEqual(reloaded.clips[0].title, "Opening")
         self.assertEqual(reloaded.clips[0].body, "The first line.")
+        self.assertEqual(reloaded.clips[0].created_at, created_at)
         self.assertIsNone(reloaded.active_clip)
 
     def test_sequence_order_controls_compiled_text(self) -> None:
@@ -61,6 +63,22 @@ class PersistenceTests(unittest.TestCase):
         reloaded = WritingSession(self.repository)
         self.assertIsNotNone(reloaded.clip_by_id(clip.id))
         self.assertEqual(reloaded.placements, [])
+
+    def test_clearing_sequence_preserves_all_source_chunks(self) -> None:
+        session = WritingSession(self.repository)
+        first = session.create_chunk()
+        second = session.create_chunk()
+        session.assign_to_sequence(1, first.id)
+        session.assign_to_sequence(10, second.id)
+
+        self.assertTrue(session.clear_sequence())
+        self.assertFalse(session.clear_sequence())
+        self.assertEqual(session.placements, [])
+        self.assertEqual({clip.id for clip in session.clips}, {first.id, second.id})
+
+        reloaded = WritingSession(self.repository)
+        self.assertEqual(reloaded.placements, [])
+        self.assertEqual({clip.id for clip in reloaded.clips}, {first.id, second.id})
 
     def test_interrupted_title_capture_recovers_with_a_name(self) -> None:
         session = WritingSession(self.repository)
@@ -274,6 +292,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual([p.title for p in session.pages], ["Page 1"])
             self.assertEqual(session.manuscript, {0: page.id})
             self.assertEqual([(p.position, p.id) for p in page.placements], [(2, "old-a"), (11, "old-b")])
+            self.assertTrue(session.clips[0].created_at)
             self.assertEqual(session.compiled_text(), "Original body\n\nOriginal body")
             session.create_page("New page")
             session.rename_page(page.id, "Migrated page")

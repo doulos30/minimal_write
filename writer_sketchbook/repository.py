@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Protocol
@@ -54,9 +55,20 @@ class SQLiteRepository:
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
                     body TEXT NOT NULL,
-                    created_order INTEGER NOT NULL
+                    created_order INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
                 )
                 """
+            )
+            clip_columns = {
+                row[1] for row in self._connection.execute("PRAGMA table_info(clips)")
+            }
+            if "created_at" not in clip_columns:
+                self._connection.execute("ALTER TABLE clips ADD COLUMN created_at TEXT")
+            migration_timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            self._connection.execute(
+                "UPDATE clips SET created_at = ? WHERE created_at IS NULL OR created_at = ''",
+                (migration_timestamp,),
             )
             self._connection.execute(
                 """
@@ -112,9 +124,12 @@ class SQLiteRepository:
     def list_clips(self) -> list[Clip]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT id, title, body FROM clips ORDER BY created_order"
+                "SELECT id, title, body, created_at FROM clips ORDER BY created_order"
             ).fetchall()
-        return [Clip(id=row[0], title=row[1], body=row[2]) for row in rows]
+        return [
+            Clip(id=row[0], title=row[1], body=row[2], created_at=row[3])
+            for row in rows
+        ]
 
     def save_clip(self, clip: Clip) -> None:
         with self._lock, self._connection:
@@ -123,13 +138,13 @@ class SQLiteRepository:
             ).fetchone()[0]
             self._connection.execute(
                 """
-                INSERT INTO clips (id, title, body, created_order)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO clips (id, title, body, created_order, created_at)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
                     body = excluded.body
                 """,
-                (clip.id, clip.title, clip.body, next_order),
+                (clip.id, clip.title, clip.body, next_order, clip.created_at),
             )
 
     def delete_clip(self, clip_id: str) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from uuid import uuid4
 
 
@@ -12,6 +13,11 @@ def new_id() -> str:
     return str(uuid4())
 
 
+def new_timestamp() -> str:
+    """Return an unambiguous creation timestamp for persisted content."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 @dataclass(slots=True)
 class Clip:
     """An independently editable piece of source writing."""
@@ -19,6 +25,7 @@ class Clip:
     title: str = "Untitled"
     body: str = ""
     id: str = field(default_factory=new_id)
+    created_at: str = field(default_factory=new_timestamp)
 
 
 @dataclass(frozen=True, slots=True)

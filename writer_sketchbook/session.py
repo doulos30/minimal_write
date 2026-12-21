@@ -215,6 +215,13 @@ class WritingSession:
         ]
         self._save_placements(placements)
 
+    def clear_sequence(self) -> bool:
+        """Clear every placement from the active page without deleting chunks."""
+        if self.active_page is None or not self.placements:
+            return False
+        self._save_placements([])
+        return True
+
     def _save_placements(self, placements: list[Placement]) -> None:
         page = self.active_page
         if page is None:

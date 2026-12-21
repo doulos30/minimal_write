@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -57,3 +58,21 @@ class ProjectCatalog:
             encoding="utf-8",
         )
         temporary.replace(manifest)
+
+    def delete(self, project: Project) -> bool:
+        """Permanently remove one cataloged project and all of its local files."""
+        root = self.root.resolve()
+        project_directory = (root / project.folder).resolve()
+        if project_directory.parent != root or not project_directory.is_dir():
+            return False
+
+        manifest = project_directory / "project.json"
+        try:
+            saved_project = Project(**json.loads(manifest.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return False
+        if saved_project.id != project.id or saved_project.folder != project.folder:
+            return False
+
+        shutil.rmtree(project_directory)
+        return True

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Callable
@@ -35,6 +36,14 @@ FONT_FAMILIES = {
     "system": 'system-ui, -apple-system, "Segoe UI", sans-serif',
 }
 FOCUS_BASE_COLUMNS = 80
+
+
+def _display_timestamp(value: str) -> str:
+    try:
+        timestamp = datetime.fromisoformat(value).astimezone()
+    except ValueError:
+        return value
+    return timestamp.strftime("%b %d, %Y, %I:%M %p")
 
 
 class Workspace(Enum):
@@ -174,6 +183,7 @@ def _project_workspace(
     open_project: Callable[[Project], None],
     save_project: Callable[[], None],
     close_project: Callable[[], None],
+    delete_project: Callable[[], None],
     export_project: Callable[[], None],
     show_menu: Callable[[], None],
 ) -> None:
@@ -223,6 +233,9 @@ def _project_workspace(
                 "Close", close_project, disabled=state.project is None
             )
             _control_button(
+                "Delete", delete_project, disabled=state.project is None
+            )
+            _control_button(
                 "Export", export_project, disabled=state.project is None
             )
 
@@ -232,6 +245,8 @@ def _sequence_workspace(
     select_position: Callable[[int, bool], None],
     open_selected: Callable[[], None],
     remove_selected: Callable[[], None],
+    remove_position: Callable[[int], None],
+    clear_sequence: Callable[[], None],
     assign_clip: Callable[[str], None],
     finish_name: Callable[[str], None],
     cancel_name: Callable[[], None],
@@ -282,6 +297,11 @@ def _sequence_workspace(
                     lambda selected=position: select_position(selected, True),
                     js_handler="event => { if (!event.repeat) emit(); }",
                 )
+                step.on(
+                    "keydown.delete.prevent.stop",
+                    lambda selected=position: remove_position(selected),
+                    js_handler="event => { if (!event.repeat) emit(); }",
+                )
 
         selected_placement = (
             session.placement_at(state.selected_sequence_position)
@@ -294,6 +314,11 @@ def _sequence_workspace(
                 "Clear Position",
                 remove_selected,
                 disabled=selected_placement is None,
+            )
+            _control_button(
+                "Clear Sequence",
+                clear_sequence,
+                disabled=not bool(session.placements),
             )
 
         ui.label(f"Project Chunks ({len(session.clips)})").classes(
@@ -563,7 +588,10 @@ def _final_workspace(state: PageState, export_sequence: Callable[[], None]) -> N
                     ui.label("Empty page").classes("empty-message")
                 for chunk_position, clip in enumerate(clips, start=1):
                     with ui.element("section").classes("viewer-section"):
-                        ui.label(f"{chunk_position:02d}  {clip.title}").classes(
+                        ui.label(
+                            f"{chunk_position:02d}  {clip.title} · "
+                            f"{_display_timestamp(clip.created_at)}"
+                        ).classes(
                             "viewer-section-title"
                         )
                         ui.label(clip.body or "Empty chunk").classes(
@@ -1598,6 +1626,55 @@ def index() -> None:
         state.save_status = f"Closed: {project_name}"
         refresh_all()
 
+    def request_delete_project() -> None:
+        project = state.project
+        if project is None:
+            return
+
+        dialog = ui.dialog()
+        with dialog, ui.card().classes("delete-chunk-dialog"):
+            ui.label("Delete project?").classes("workspace-title")
+            ui.label(project.name).classes("delete-chunk-name")
+            ui.label(
+                "This permanently removes the project and all of its local chunks, "
+                "pages, sequences, and exports. This cannot be undone."
+            ).classes("delete-chunk-warning")
+            with ui.row().classes("delete-chunk-actions"):
+                _control_button("Cancel", dialog.close)
+
+                def confirm_delete() -> None:
+                    state.repository.close()
+                    try:
+                        deleted = project_catalog.delete(project)
+                    except OSError:
+                        deleted = False
+                    if not deleted:
+                        state.repository = SQLiteRepository(
+                            project_catalog.database_path(project)
+                        )
+                        state.session = WritingSession(state.repository)
+                        state.save_status = f"Could not delete project: {project.name}"
+                        dialog.close()
+                        refresh_all()
+                        return
+
+                    state.repository = SQLiteRepository(":memory:")
+                    state.session = WritingSession(state.repository)
+                    state.project = None
+                    state.selected_library_clip_id = None
+                    state.selected_placement_id = None
+                    state.selected_sequence_position = None
+                    state.selected_page_id = None
+                    state.selected_page_position = None
+                    state.page_panel = "list"
+                    state.project_panel = "menu"
+                    state.save_status = f"Deleted project: {project.name}"
+                    dialog.close()
+                    refresh_all()
+
+                _control_button("Delete Project", confirm_delete)
+        dialog.open()
+
     def export_project() -> None:
         export_sequence()
 
@@ -1863,19 +1940,49 @@ def index() -> None:
         if placement is not None:
             open_clip(placement.clip_id)
 
-    def remove_selected_placement() -> None:
-        if state.selected_sequence_position is None:
-            return
-        placement = state.session.placement_at(state.selected_sequence_position)
+    def remove_sequence_position(position: int) -> None:
+        placement = state.session.placement_at(position)
         if placement is None:
             return
+        state.selected_sequence_position = position
         state.session.remove_placement(placement.id)
         state.selected_placement_id = None
-        state.save_status = "Removed from sequence"
+        state.save_status = f"Cleared sequence position {position + 1:02d}"
         render_header.refresh()
         render_main_menu.refresh()
         render_workspace.refresh()
         focus_sequence_selection()
+
+    def remove_selected_placement() -> None:
+        if state.selected_sequence_position is not None:
+            remove_sequence_position(state.selected_sequence_position)
+
+    def request_clear_sequence() -> None:
+        page = state.session.active_page
+        if page is None or not state.session.placements:
+            return
+
+        dialog = ui.dialog()
+        with dialog, ui.card().classes("delete-chunk-dialog"):
+            ui.label("Clear sequence?").classes("workspace-title")
+            ui.label(page.title).classes("delete-chunk-name")
+            ui.label(
+                "This removes all chunk placements from this page's 12-step "
+                "sequence. Every source chunk remains in Library."
+            ).classes("delete-chunk-warning")
+            with ui.row().classes("delete-chunk-actions"):
+                _control_button("Cancel", dialog.close)
+
+                def confirm_clear() -> None:
+                    if state.session.clear_sequence():
+                        state.selected_placement_id = None
+                        state.save_status = f"Cleared sequence: {page.title}"
+                    dialog.close()
+                    refresh_all()
+                    focus_sequence_selection()
+
+                _control_button("Clear Sequence", confirm_clear)
+        dialog.open()
 
     def request_delete_library_clip(clip_id: str) -> None:
         clip = state.session.clip_by_id(clip_id)
@@ -1990,6 +2097,7 @@ def index() -> None:
                 open_project,
                 save_project,
                 close_project,
+                request_delete_project,
                 export_project,
                 show_project_menu,
             )
@@ -2016,6 +2124,8 @@ def index() -> None:
                 select_sequence_position,
                 open_selected_placement,
                 remove_selected_placement,
+                remove_sequence_position,
+                request_clear_sequence,
                 assign_sequence_clip,
                 finish_sequence_page_name,
                 cancel_sequence_page_name,
