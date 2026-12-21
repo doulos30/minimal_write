@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Callable
@@ -70,6 +70,7 @@ class PageState:
     project: Project | None = None
     project_panel: str = "menu"
     active_theme_name: str = "Custom"
+    workspace_history: list[Workspace] = field(default_factory=list)
 
 
 def _control_button(
@@ -78,16 +79,16 @@ def _control_button(
     *,
     disabled: bool = False,
     command: bool = False,
-) -> None:
+) -> ui.button:
     classes = "workspace-button main-command" if command else "workspace-button"
     button = ui.button(label, on_click=on_click).props("flat no-caps").classes(classes)
     if disabled:
         button.props("disable")
+    return button
 
 
 def _write_workspace(
     state: PageState,
-    start_new_chunk: Callable[[], None],
     begin_rename: Callable[[], None],
     finish_title: Callable[[], None],
 ) -> None:
@@ -103,9 +104,6 @@ def _write_workspace(
                 else "Choose New Chunk or open one from the Library."
             ).classes(
                 "empty-message"
-            )
-            _control_button(
-                "New chunk", start_new_chunk, disabled=state.project is None
             )
         return
 
@@ -130,8 +128,6 @@ def _write_workspace(
     with ui.column().classes("workspace"):
         with ui.row().classes("writer-heading"):
             ui.label(clip.title).classes("workspace-title")
-            with ui.row().classes("writer-actions"):
-                _control_button("Rename", begin_rename)
         writer_pad = ui.textarea(
             value=clip.body,
             placeholder="Begin writing...",
@@ -189,7 +185,7 @@ def _project_workspace(
                 _control_button(
                     "Create", lambda: create_project(name_input.value or "")
                 )
-                _control_button("Back", show_menu)
+                _control_button("Back", show_menu).classes("project-back-command")
             return
 
         if state.project_panel == "open":
@@ -203,7 +199,7 @@ def _project_workspace(
                         )
             else:
                 ui.label("No saved projects").classes("empty-message")
-            _control_button("Back", show_menu)
+            _control_button("Back", show_menu).classes("project-back-command")
             return
 
         ui.label(
@@ -289,10 +285,7 @@ def _sequence_workspace(
             ui.label("This project has no chunks yet.").classes("empty-message")
 
 
-def _library_workspace(
-    state: PageState,
-    select_clip: Callable[[str], None],
-) -> None:
+def _library_workspace(state: PageState, open_clip: Callable[[str], None]) -> None:
     session = state.session
     with ui.column().classes("workspace library-workspace"):
         ui.label("Library").classes("workspace-title")
@@ -308,6 +301,32 @@ def _library_workspace(
         selected_clip = session.clip_by_id(state.selected_library_clip_id)
         if selected_clip is None:
             selected_clip = session.clips[0]
+        state.selected_library_clip_id = selected_clip.id
+        file_buttons: dict[str, ui.button] = {}
+
+        def open_library_clip(clip_id: str) -> None:
+            state.selected_library_clip_id = clip_id
+            open_clip(clip_id)
+
+        def select_clip(clip_id: str) -> None:
+            selected = session.clip_by_id(clip_id)
+            if selected is None:
+                return
+            previous = file_buttons.get(state.selected_library_clip_id)
+            if previous is not None:
+                previous.classes(remove="selected")
+            state.selected_library_clip_id = clip_id
+            file_buttons[clip_id].classes(add="selected")
+            preview_title.set_text(selected.title)
+            preview_count.set_text(f"{len(selected.body.split())} words")
+            preview_body.set_text(selected.body or "Empty chunk")
+            preview_body.classes(
+                add="empty-message" if not selected.body else None,
+                remove="empty-message" if selected.body else None,
+            )
+            ui.run_javascript(
+                "document.querySelector('.library-preview-body').scrollTop = 0;"
+            )
 
         with ui.element("div").classes("library-browser"):
             with ui.element("aside").classes("library-file-list"):
@@ -318,33 +337,50 @@ def _library_workspace(
                     classes = "library-file"
                     if clip.id == selected_clip.id:
                         classes += " selected"
-                    ui.button(
+                    file_buttons[clip.id] = ui.button(
                         f"{clip.title or 'Untitled'}.txt",
                         on_click=lambda selected=clip.id: select_clip(selected),
                     ).props("flat no-caps").classes(classes)
+                    file_buttons[clip.id].on(
+                        "keydown.enter.prevent.stop",
+                        lambda selected=clip.id: open_library_clip(selected),
+                        js_handler="event => { if (!event.repeat) emit(); }",
+                    )
 
             with ui.element("section").classes("library-preview"):
                 with ui.row().classes("writer-heading library-preview-heading"):
-                    ui.label(selected_clip.title).classes("workspace-title")
-                    ui.label(
+                    preview_title = ui.label(selected_clip.title).classes("workspace-title")
+                    preview_count = ui.label(
                         f"{len(selected_clip.body.split())} words"
                     ).classes("viewer-count")
-                ui.label(selected_clip.body or "Empty chunk").classes(
+                preview_body = ui.label(selected_clip.body or "Empty chunk").classes(
                     "reading-column library-preview-body"
                     + (" empty-message" if not selected_clip.body else "")
                 )
+        ui.run_javascript(
+            """
+            requestAnimationFrame(() => {
+              if (document.querySelector('.main-menu-panel.menu-open')) return;
+              document.querySelector('.library-file.selected')?.focus();
+            });
+            """
+        )
 
 
-def _final_workspace(state: PageState) -> None:
+def _final_workspace(state: PageState, export_sequence: Callable[[], None]) -> None:
     compiled_text = state.session.compiled_text()
     word_count = len(compiled_text.split())
     sequenced_clips = state.session.sequenced_clips()
     with ui.column().classes("workspace"):
         with ui.row().classes("writer-heading"):
             ui.label("Sequence Viewer").classes("workspace-title")
-            ui.label(
-                f"{len(sequenced_clips)} chunks / {word_count} words"
-            ).classes("viewer-count")
+            with ui.row().classes("writer-actions"):
+                ui.label(
+                    f"{len(sequenced_clips)} chunks / {word_count} words"
+                ).classes("viewer-count")
+                _control_button(
+                    "Export", export_sequence, disabled=not bool(compiled_text)
+                )
         if not sequenced_clips:
             ui.label("The sequence is empty.").classes("empty-message")
             return
@@ -360,13 +396,17 @@ def _final_workspace(state: PageState) -> None:
                     )
 
 
-def _draft_workspace(state: PageState) -> None:
+def _draft_workspace(state: PageState, export_sequence: Callable[[], None]) -> None:
     compiled_text = state.session.compiled_text()
     word_count = len(compiled_text.split())
     with ui.column().classes("workspace"):
         with ui.row().classes("writer-heading"):
             ui.label("Draft View").classes("workspace-title")
-            ui.label(f"{word_count} words").classes("viewer-count")
+            with ui.row().classes("writer-actions"):
+                ui.label(f"{word_count} words").classes("viewer-count")
+                _control_button(
+                    "Export", export_sequence, disabled=not bool(compiled_text)
+                )
         if compiled_text:
             ui.label(compiled_text).classes("reading-column draft-page")
         else:
@@ -975,39 +1015,155 @@ def index() -> None:
         }
 
         if (!window.__writerSketchbookConsoleInstalled) {
-          const commands = () => [...document.querySelectorAll('.main-command')]
+          const enabledButtons = selector => [...document.querySelectorAll(selector)]
             .filter(button => !button.disabled && !button.classList.contains('disabled'));
+          const commands = () => enabledButtons('.main-command');
+          const projectCommands = () => enabledButtons('.project-workspace .workspace-button');
           const consolePanel = () => document.querySelector('.main-menu-panel');
 
-          document.addEventListener('focusin', event => {
-            consolePanel()?.classList.toggle(
-              'console-active',
-              Boolean(event.target?.closest?.('.main-menu-panel')),
-            );
-          });
+          const menuIsOpen = () =>
+            consolePanel()?.classList.contains('menu-open') ?? false;
 
-          document.addEventListener('keydown', event => {
+          window.__writerSketchbookOpenCommandMenu = () => {
+            const panel = consolePanel();
             const buttons = commands();
-            const index = buttons.indexOf(document.activeElement);
+            if (!panel || !buttons.length || menuIsOpen()) return;
 
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              if (index >= 0) {
-                const previous = window.__writerSketchbookPreviousFocus;
-                if (previous?.isConnected) previous.focus();
-                else document.querySelector('.writer-pad textarea')?.focus();
-              } else if (buttons.length) {
-                window.__writerSketchbookPreviousFocus = document.activeElement;
-                buttons[0].focus();
+            const active = document.activeElement;
+            const textarea = active?.matches?.('.writer-pad textarea')
+              ? active
+              : document.querySelector('.writer-pad textarea');
+            window.__writerSketchbookPreviousFocus = active;
+            window.__writerSketchbookEditorState = textarea
+              ? {
+                  element: textarea,
+                  start: textarea.selectionStart,
+                  end: textarea.selectionEnd,
+                  direction: textarea.selectionDirection,
+                  scrollTop: textarea.scrollTop,
+                }
+              : null;
+            panel.classList.add('menu-open');
+            panel.setAttribute('aria-hidden', 'false');
+            requestAnimationFrame(() => commands()[0]?.focus());
+          };
+
+          window.__writerSketchbookCloseCommandMenu = (restoreFocus = true) => {
+            const panel = consolePanel();
+            if (!panel) return;
+            panel.classList.remove('menu-open');
+            panel.setAttribute('aria-hidden', 'true');
+            if (!restoreFocus) return;
+
+            const editorState = window.__writerSketchbookEditorState;
+            if (editorState?.element?.isConnected) {
+              const textarea = editorState.element;
+              textarea.focus({preventScroll: true});
+              if (editorState.start !== null && editorState.end !== null) {
+                textarea.setSelectionRange(
+                  editorState.start,
+                  editorState.end,
+                  editorState.direction || 'none',
+                );
               }
+              textarea.scrollTop = editorState.scrollTop;
+              requestAnimationFrame(() =>
+                window.__writerSketchbookSyncFocusLine?.(true)
+              );
               return;
             }
 
-            if (index >= 0 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+            const previous = window.__writerSketchbookPreviousFocus;
+            if (previous?.isConnected) previous.focus({preventScroll: true});
+            else document.querySelector('.writer-pad textarea')?.focus({preventScroll: true});
+          };
+
+          document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
               event.preventDefault();
-              const offset = event.key === 'ArrowLeft' ? -1 : 1;
-              buttons[(index + offset + buttons.length) % buttons.length].focus();
+              event.stopPropagation();
+              if (menuIsOpen()) window.__writerSketchbookCloseCommandMenu(true);
+              else window.__writerSketchbookOpenCommandMenu();
+              return;
             }
+
+            const inCommandMenu = menuIsOpen();
+            if (!inCommandMenu) {
+              const library = document.querySelector('.library-file-list');
+              const project = document.querySelector('.project-workspace');
+              const active = document.activeElement;
+              if (
+                library && (active === document.body || library.contains(active))
+                && !event.altKey && !event.ctrlKey && !event.metaKey
+                && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+              ) {
+                const files = enabledButtons('.library-file-list .library-file');
+                if (!files.length) return;
+                event.preventDefault();
+                const current = files.indexOf(active);
+                const selected = files.findIndex(file => file.classList.contains('selected'));
+                const index = current >= 0 ? current : Math.max(0, selected);
+                const offset = event.key === 'ArrowUp' ? -1 : 1;
+                const next = files[(index + offset + files.length) % files.length];
+                next.focus();
+                next.click();
+                return;
+              }
+              if (!project || event.altKey || event.ctrlKey || event.metaKey) return;
+              if (active !== document.body && !project.contains(active)) return;
+              if (active?.matches?.('input, textarea, [contenteditable]')) return;
+            }
+
+            const buttons = inCommandMenu ? commands() : projectCommands();
+            const index = buttons.indexOf(document.activeElement);
+            if (!buttons.length) return;
+
+            if (event.key === 'ArrowLeft' || event.key === 'Backspace') {
+              const back = buttons.find(button => button.classList.contains(
+                inCommandMenu ? 'menu-back-command' : 'project-back-command'
+              ));
+              if (back || inCommandMenu) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (back) back.click();
+                else window.__writerSketchbookCloseCommandMenu(true);
+                return;
+              }
+            }
+
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              const offset = event.key === 'ArrowUp' ? -1 : 1;
+              const next = index < 0
+                ? (offset < 0 ? buttons.length - 1 : 0)
+                : (index + offset + buttons.length) % buttons.length;
+              buttons[next].focus();
+              return;
+            }
+
+            if (!inCommandMenu && event.key === 'Enter' && index >= 0) {
+              event.preventDefault();
+              if (!event.repeat) buttons[index].click();
+              return;
+            }
+
+            if (event.key === 'Home' || event.key === 'End') {
+              event.preventDefault();
+              buttons[event.key === 'Home' ? 0 : buttons.length - 1]?.focus();
+              return;
+            }
+
+            if (inCommandMenu && event.key === 'Tab') {
+              event.preventDefault();
+              const offset = event.shiftKey ? -1 : 1;
+              const current = index >= 0 ? index : 0;
+              buttons[(current + offset + buttons.length) % buttons.length].focus();
+            }
+          }, true);
+
+          document.addEventListener('click', event => {
+            if (!event.target?.closest?.('.main-command')) return;
+            window.__writerSketchbookCloseCommandMenu(true);
           }, true);
 
           window.__writerSketchbookConsoleInstalled = true;
@@ -1018,13 +1174,23 @@ def index() -> None:
     def refresh_all() -> None:
         render_header.refresh()
         render_main_menu.refresh()
-        render_navigation.refresh()
         render_workspace.refresh()
         render_footer.refresh()
 
-    def switch_workspace(workspace: Workspace) -> None:
+    def switch_workspace(
+        workspace: Workspace,
+        *,
+        remember: bool = True,
+        force_refresh: bool = False,
+    ) -> None:
+        previous_workspace = state.workspace
+        if workspace is previous_workspace and not force_refresh:
+            return
         if state.session.capturing_title and workspace is not Workspace.WRITE:
             state.session.finish_title()
+        if workspace is not previous_workspace and remember:
+            if not state.workspace_history or state.workspace_history[-1] is not previous_workspace:
+                state.workspace_history.append(previous_workspace)
         state.workspace = workspace
         if workspace is Workspace.LIBRARY and state.session.clips:
             clip_ids = [clip.id for clip in state.session.clips]
@@ -1032,13 +1198,18 @@ def index() -> None:
                 state.selected_library_clip_id = clip_ids[0]
         refresh_all()
 
+    def return_to_previous_workspace() -> None:
+        if not state.workspace_history:
+            return
+        switch_workspace(state.workspace_history.pop(), remember=False)
+
     def start_new_chunk() -> None:
         if state.project is None:
             switch_workspace(Workspace.PROJECT)
             return
         clip = state.session.create_chunk()
         state.selected_library_clip_id = clip.id
-        switch_workspace(Workspace.WRITE)
+        switch_workspace(Workspace.WRITE, force_refresh=True)
 
     def finish_title() -> None:
         state.session.finish_title()
@@ -1060,7 +1231,6 @@ def index() -> None:
             else "Nothing to save"
         )
         render_header.refresh()
-        render_workspace.refresh()
         render_footer.refresh()
 
     def open_selected_library_chunk() -> None:
@@ -1134,7 +1304,7 @@ def index() -> None:
         state.selected_sequence_position = None
         state.project_panel = "menu"
         state.save_status = f"Project: {project.name}"
-        refresh_all()
+        switch_workspace(Workspace.LIBRARY)
 
     def save_project() -> None:
         if state.project is None:
@@ -1284,7 +1454,7 @@ def index() -> None:
 
     def open_clip(clip_id: str) -> None:
         state.session.open_clip(clip_id)
-        switch_workspace(Workspace.WRITE)
+        switch_workspace(Workspace.WRITE, force_refresh=True)
 
     def select_sequence_position(position: int) -> None:
         state.selected_sequence_position = position
@@ -1312,10 +1482,6 @@ def index() -> None:
         state.save_status = "Removed from sequence"
         render_header.refresh()
         render_main_menu.refresh()
-        render_workspace.refresh()
-
-    def select_library_clip(clip_id: str) -> None:
-        state.selected_library_clip_id = clip_id
         render_workspace.refresh()
 
     def request_delete_library_clip(clip_id: str) -> None:
@@ -1383,60 +1549,39 @@ def index() -> None:
 
     @ui.refreshable
     def render_main_menu() -> None:
-        with ui.element("nav").classes("main-menu-panel"):
-            ui.label("Command").classes("main-menu-title")
-            with ui.row().classes("main-menu-actions"):
-                if state.workspace is Workspace.PROJECT:
-                    return
-                _control_button(
-                    "New Chunk",
-                    start_new_chunk,
-                    disabled=state.project is None,
-                    command=True,
-                )
-                _control_button(
-                    "Open Chunk",
-                    open_selected_library_chunk,
-                    disabled=state.project is None,
-                    command=True,
-                )
-                if state.workspace is Workspace.LIBRARY:
-                    _control_button(
-                        "Delete Chunk",
-                        request_delete_selected_library_chunk,
-                        disabled=state.selected_library_clip_id is None,
-                        command=True,
-                    )
-                _control_button(
-                    "Save Chunk",
-                    save_active_chunk,
-                    disabled=state.session.active_clip is None,
-                    command=True,
-                )
-                _control_button(
-                    "Close Chunk",
-                    close_active_chunk,
-                    disabled=state.session.active_clip is None,
-                    command=True,
-                )
-                _control_button(
-                    "Export",
-                    export_sequence,
-                    disabled=not bool(state.session.compiled_text()),
-                    command=True,
-                )
+        with ui.element("nav").props(
+            'aria-label="Writer command menu" aria-hidden="true"'
+        ).classes("main-menu-panel"):
+            with ui.column().classes("main-menu-surface"):
+                with ui.row().classes("main-menu-heading"):
+                    ui.label("Writer's Sketchbook").classes("main-menu-title")
+                    ui.label("Esc closes").classes("main-menu-hint")
 
-    @ui.refreshable
-    def render_navigation() -> None:
-        with ui.row().classes("workspace-nav"):
-            for workspace in WORKSPACE_SHORTCUTS.values():
-                classes = "workspace-button"
-                if workspace is state.workspace:
-                    classes += " active"
-                ui.button(
-                    workspace.value,
-                    on_click=lambda selected=workspace: switch_workspace(selected),
-                ).props("flat no-caps").classes(classes)
+                with ui.column().classes("main-menu-section"):
+                    ui.label("Go to").classes("main-menu-section-title")
+                    for workspace in WORKSPACE_SHORTCUTS.values():
+                        label = workspace.value
+                        if workspace is state.workspace:
+                            label = f"{label} · current"
+                        _control_button(
+                            label,
+                            lambda selected=workspace: switch_workspace(selected),
+                            command=True,
+                        )
+
+                with ui.column().classes("main-menu-section main-menu-return"):
+                    ui.label("Return").classes("main-menu-section-title")
+                    back = ui.button(
+                        "Back to previous screen",
+                        on_click=return_to_previous_workspace,
+                    ).props("flat no-caps").classes(
+                        "workspace-button main-command menu-back-command"
+                    )
+                    if not state.workspace_history:
+                        back.props("disable")
+                    ui.button("Continue writing").props("flat no-caps").classes(
+                        "workspace-button main-command menu-continue-command"
+                    )
 
     @ui.refreshable
     def render_workspace() -> None:
@@ -1453,10 +1598,20 @@ def index() -> None:
                 export_project,
                 show_project_menu,
             )
+            if state.project_panel != "new":
+                ui.run_javascript(
+                    """
+                    requestAnimationFrame(() => {
+                      if (document.querySelector('.main-menu-panel.menu-open')) return;
+                      document.querySelector(
+                        '.project-workspace .workspace-button:not([disabled]):not(.disabled)'
+                      )?.focus();
+                    });
+                    """
+                )
         elif state.workspace is Workspace.WRITE:
             _write_workspace(
                 state,
-                start_new_chunk,
                 begin_rename,
                 finish_title,
             )
@@ -1469,14 +1624,11 @@ def index() -> None:
                 assign_sequence_clip,
             )
         elif state.workspace is Workspace.LIBRARY:
-            _library_workspace(
-                state,
-                select_library_clip,
-            )
+            _library_workspace(state, open_clip)
         elif state.workspace is Workspace.FINAL:
-            _final_workspace(state)
+            _final_workspace(state, export_sequence)
         elif state.workspace is Workspace.DRAFT:
-            _draft_workspace(state)
+            _draft_workspace(state, export_sequence)
         else:
             _preferences_workspace(
                 appearance,
@@ -1502,12 +1654,51 @@ def index() -> None:
     @ui.refreshable
     def render_footer() -> None:
         with ui.row().classes("app-footer"):
-            ui.label(f"Mode: {state.workspace.value}")
-            ui.label("Esc command / arrows move / Enter choose / Esc return")
+            ui.label(f"Mode: {state.workspace.value}").classes("footer-mode")
+            if state.workspace is Workspace.WRITE:
+                with ui.row().classes("footer-actions"):
+                    if state.session.active_clip is None:
+                        _control_button(
+                            "New Chunk",
+                            start_new_chunk,
+                            disabled=state.project is None,
+                        )
+                        _control_button(
+                            "Open from Library",
+                            lambda: switch_workspace(Workspace.LIBRARY),
+                            disabled=state.project is None,
+                        )
+                    elif state.session.capturing_title:
+                        _control_button("Finish Title", finish_title)
+                        _control_button("Close", close_active_chunk)
+                    else:
+                        _control_button("New Chunk", start_new_chunk)
+                        _control_button("Save", save_active_chunk)
+                        _control_button("Rename", begin_rename)
+                        _control_button("Close", close_active_chunk)
+            elif state.workspace is Workspace.LIBRARY:
+                with ui.row().classes("footer-actions"):
+                    _control_button(
+                        "New Chunk", start_new_chunk, disabled=state.project is None
+                    )
+                    _control_button(
+                        "Open",
+                        open_selected_library_chunk,
+                        disabled=state.selected_library_clip_id is None,
+                    )
+                    _control_button(
+                        "Delete",
+                        request_delete_selected_library_chunk,
+                        disabled=state.selected_library_clip_id is None,
+                    )
+            else:
+                ui.element("div").classes("footer-actions footer-actions-empty")
+            ui.label(
+                "Esc menu · arrows move · Enter choose · Left goes back"
+            ).classes("footer-shortcuts")
 
     with ui.column().classes("app-shell"):
         render_header()
-        render_navigation()
         render_workspace()
         render_main_menu()
         render_footer()

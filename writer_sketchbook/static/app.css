@@ -90,6 +90,7 @@ body {
 .app-shell {
   box-sizing: border-box;
   display: flex;
+  position: relative;
   width: min(var(--lcd-max-width), calc(100vw - (2 * var(--lcd-margin))));
   height: var(--lcd-height);
   min-height: 0;
@@ -144,64 +145,109 @@ body {
 }
 
 .main-menu-panel {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
   display: flex;
-  width: 100%;
-  padding: 8px 14px;
-  align-items: center;
-  gap: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  background: color-mix(
-    in srgb,
-    var(--toolbar-color) var(--toolbar-intensity),
-    var(--paper)
-  );
-  opacity: 1;
-  transition: background 100ms linear;
-  flex: 0 0 auto;
-}
-
-.main-menu-panel:not(.console-active):not(:focus-within) .main-menu-title,
-.main-menu-panel:not(.console-active):not(:focus-within) .main-menu-actions {
-  opacity: 0.62;
-}
-
-.main-menu-panel.console-active,
-.main-menu-panel:focus-within {
+  padding: clamp(20px, 5vw, 56px);
+  align-items: stretch;
+  justify-content: center;
   color: var(--ink);
   background: color-mix(
     in srgb,
-    var(--toolbar-color) var(--toolbar-intensity),
+    var(--toolbar-color) 96%,
     var(--paper)
   );
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition:
+    opacity 100ms linear,
+    transform 100ms ease,
+    visibility 0s linear 100ms;
+}
+
+.main-menu-panel.menu-open {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+  transition-delay: 0s;
+}
+
+.main-menu-surface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100%, 540px);
+  min-height: 0;
+  padding: clamp(18px, 3vw, 32px);
+  gap: 20px clamp(24px, 5vw, 64px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: 8px 8px 0 color-mix(in srgb, var(--line) 34%, transparent);
+}
+
+.main-menu-heading {
+  grid-column: 1 / -1;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--line);
 }
 
 .main-menu-title {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 0.78rem;
+  color: var(--ink);
+  font-size: 1.15rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-.main-menu-actions {
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.main-menu-hint,
+.main-menu-section-title {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.main-menu-actions .workspace-button {
-  min-width: 92px;
+.main-menu-section {
+  width: 100%;
+  min-width: 0;
+  align-items: stretch;
+  gap: 4px;
 }
 
-.main-menu-actions .main-command:focus-visible {
+.main-menu-section .workspace-button {
+  width: 100%;
+  justify-content: flex-start;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.main-menu-return {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.main-menu-return .main-menu-section-title {
+  grid-column: 1 / -1;
+}
+
+.main-menu-panel .main-command:focus-visible {
   color: var(--paper);
   background: var(--ink);
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.main-menu-panel .main-command[disabled] {
+  opacity: 0.38 !important;
 }
 
 .workspace-nav {
@@ -217,12 +263,35 @@ body {
 }
 
 .app-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   margin-top: auto;
-  justify-content: space-between;
+  align-items: center;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.78rem;
   text-transform: uppercase;
+}
+
+.footer-mode {
+  justify-self: start;
+}
+
+.footer-actions {
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.footer-actions .workspace-button {
+  min-height: 30px;
+  padding-inline: 12px;
+}
+
+.footer-shortcuts {
+  justify-self: end;
+  text-align: right;
 }
 
 .workspace-button {
@@ -964,6 +1033,32 @@ body {
 
   .theme-controls {
     grid-template-columns: 1fr;
+  }
+
+  .main-menu-panel {
+    padding: 10px;
+  }
+
+  .main-menu-surface,
+  .main-menu-return {
+    grid-template-columns: 1fr;
+  }
+
+  .main-menu-return,
+  .main-menu-return .main-menu-section-title {
+    grid-column: 1;
+  }
+
+  .app-footer {
+    grid-template-columns: auto 1fr;
+  }
+
+  .footer-actions {
+    justify-self: end;
+  }
+
+  .footer-shortcuts {
+    display: none;
   }
 }
 
