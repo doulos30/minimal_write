@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -12,6 +13,11 @@ from nicegui import events, ui
 from writer_sketchbook.domain import Clip, Placement
 from writer_sketchbook.repository import SQLiteRepository
 from writer_sketchbook.projects import Project, ProjectCatalog
+from writer_sketchbook.preferences import (
+    HEX_COLOR,
+    AppearancePreferences,
+    PreferenceStore,
+)
 from writer_sketchbook.session import WritingSession
 from writer_sketchbook.theme import APP_CSS
 
@@ -19,24 +25,33 @@ from writer_sketchbook.theme import APP_CSS
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATABASE_PATH = PROJECT_ROOT / "data" / "writer_sketchbook.db"
 PROJECTS_PATH = PROJECT_ROOT / "data" / "projects"
+PREFERENCES_PATH = PROJECT_ROOT / "data" / "preferences.json"
+FONT_FAMILIES = {
+    "serif": 'Georgia, "Times New Roman", serif',
+    "sans": 'Arial, Helvetica, sans-serif',
+    "monospace": '"Courier New", Courier, monospace',
+    "system": 'system-ui, -apple-system, "Segoe UI", sans-serif',
+}
 
 
 class Workspace(Enum):
     PROJECT = "Project"
     WRITE = "Write"
-    SEQUENCE = "Sequence"
     LIBRARY = "Library"
+    SEQUENCE = "Sequence"
     FINAL = "Sequence View"
     DRAFT = "Draft View"
+    PREFERENCES = "Preferences"
 
 
 WORKSPACE_SHORTCUTS = {
     0: Workspace.PROJECT,
     1: Workspace.WRITE,
-    2: Workspace.SEQUENCE,
-    3: Workspace.LIBRARY,
+    2: Workspace.LIBRARY,
+    3: Workspace.SEQUENCE,
     4: Workspace.FINAL,
     5: Workspace.DRAFT,
+    6: Workspace.PREFERENCES,
 }
 
 
@@ -132,6 +147,13 @@ def _write_workspace(
                 : event.target?.querySelector?.('textarea');
               emit(textarea?.value ?? '');
             }""",
+        )
+        ui.run_javascript(
+            """
+            requestAnimationFrame(() => {
+              window.__writerSketchbookSyncFocusLine?.();
+            });
+            """
         )
 
 
@@ -347,10 +369,132 @@ def _draft_workspace(state: PageState) -> None:
             ui.label("The sequence is empty.").classes("empty-message")
 
 
+def _preferences_workspace(
+    preferences: AppearancePreferences,
+    set_toolbar_color: Callable[[str], None],
+    set_toolbar_intensity: Callable[[int], None],
+    set_interface_font_family: Callable[[str], None],
+    set_interface_font_size: Callable[[int], None],
+    set_background: Callable[[str], None],
+    set_backlight: Callable[[str], None],
+    set_intensity: Callable[[int], None],
+    set_font_family: Callable[[str], None],
+    set_font_size: Callable[[int], None],
+    restore_defaults: Callable[[], None],
+) -> None:
+    with ui.column().classes("workspace preferences-workspace"):
+        ui.label("Preferences").classes("workspace-title")
+        with ui.column().classes("preferences-panel"):
+            ui.label("Theme").classes("preference-section-title")
+            ui.label("Custom").classes("theme-value")
+
+            ui.separator().classes("preference-separator")
+            ui.label("Interface / Toolbar").classes("preference-section-title")
+            with ui.element("div").classes("preference-grid"):
+                ui.color_input(
+                    "Toolbar color",
+                    value=preferences.toolbar_color,
+                    on_change=lambda event: set_toolbar_color(event.value),
+                    preview=True,
+                ).classes("preference-control")
+                ui.select(
+                    ["Serif", "Sans", "Monospace", "System"],
+                    label="Interface font",
+                    value=preferences.interface_font_family.title(),
+                    on_change=lambda event: set_interface_font_family(
+                        event.value.lower()
+                    ),
+                ).classes("preference-control")
+
+            ui.label(
+                f"Toolbar intensity: {preferences.toolbar_intensity}%"
+            ).classes("preference-label")
+            toolbar_intensity_slider = ui.slider(
+                min=0,
+                max=100,
+                value=preferences.toolbar_intensity,
+            ).props("label")
+            toolbar_intensity_slider.on(
+                "change", lambda event: set_toolbar_intensity(int(event.args))
+            )
+            ui.label(
+                f"Interface font size: {preferences.interface_font_size}px"
+            ).classes("preference-label")
+            interface_font_slider = ui.slider(
+                min=12,
+                max=22,
+                value=preferences.interface_font_size,
+            ).props("label")
+            interface_font_slider.on(
+                "change", lambda event: set_interface_font_size(int(event.args))
+            )
+
+            ui.separator().classes("preference-separator")
+            ui.label("Writing Workspace").classes("preference-section-title")
+            with ui.element("div").classes("preference-grid"):
+                ui.color_input(
+                    "Background color",
+                    value=preferences.background_color,
+                    on_change=lambda event: set_background(event.value),
+                    preview=True,
+                ).classes("preference-control")
+                ui.color_input(
+                    "Backlight color",
+                    value=preferences.backlight_color,
+                    on_change=lambda event: set_backlight(event.value),
+                    preview=True,
+                ).classes("preference-control")
+
+            ui.label(
+                f"Workspace backlight: {preferences.backlight_intensity}%"
+            ).classes("preference-label")
+            intensity_slider = ui.slider(
+                min=0,
+                max=100,
+                value=preferences.backlight_intensity,
+            ).props("label")
+            intensity_slider.on(
+                "change", lambda event: set_intensity(int(event.args))
+            )
+
+            with ui.element("div").classes("preference-grid"):
+                ui.select(
+                    ["Serif", "Sans", "Monospace", "System"],
+                    label="Font family",
+                    value=preferences.font_family.title(),
+                    on_change=lambda event: set_font_family(event.value.lower()),
+                ).classes("preference-control")
+                with ui.column().classes("preference-control font-size-control"):
+                    ui.label(f"Font size: {preferences.font_size}px").classes(
+                        "preference-label"
+                    )
+                    font_slider = ui.slider(
+                        min=14,
+                        max=32,
+                        value=preferences.font_size,
+                    ).props("label")
+                    font_slider.on(
+                        "change", lambda event: set_font_size(int(event.args))
+                    )
+
+            with ui.element("div").classes("appearance-preview"):
+                ui.label("Project  Write  Library  Sequence").classes(
+                    "appearance-preview-toolbar"
+                )
+                ui.label("Live Preview").classes("appearance-preview-title")
+                ui.label(
+                    "The writer chooses the page, the light, and the type."
+                ).classes("appearance-preview-text")
+
+            _control_button("Restore Defaults", restore_defaults)
+
+
 @ui.page("/")
 def index() -> None:
     repository = SQLiteRepository(":memory:")
     project_catalog = ProjectCatalog(PROJECTS_PATH)
+    preference_store = PreferenceStore(PREFERENCES_PATH)
+    appearance = preference_store.load()
     session = WritingSession(repository)
     state = PageState(
         session=session,
@@ -364,15 +508,114 @@ def index() -> None:
         dark="#191b1a",
     )
     ui.add_css(APP_CSS)
+
+    def apply_appearance() -> None:
+        font_family = FONT_FAMILIES[appearance.font_family]
+        interface_font_family = FONT_FAMILIES[appearance.interface_font_family]
+        ui.run_javascript(
+            f"""
+            const root = document.documentElement.style;
+            root.setProperty('--paper', {json.dumps(appearance.background_color)});
+            root.setProperty('--backlight-color', {json.dumps(appearance.backlight_color)});
+            root.setProperty('--backlight-intensity', {json.dumps(f'{appearance.backlight_intensity}%')});
+            root.setProperty('--writer-font-family', {json.dumps(font_family)});
+            root.setProperty('--writer-font-size', {json.dumps(f'{appearance.font_size}px')});
+            root.setProperty('--toolbar-color', {json.dumps(appearance.toolbar_color)});
+            root.setProperty('--toolbar-intensity', {json.dumps(f'{appearance.toolbar_intensity}%')});
+            root.setProperty('--interface-font-family', {json.dumps(interface_font_family)});
+            root.setProperty('--interface-font-size', {json.dumps(f'{appearance.interface_font_size}px')});
+            """
+        )
+
+    apply_appearance()
     ui.run_javascript(
         """
         if (!window.__writerSketchbookFocusLineInstalled) {
-          document.addEventListener('input', event => {
-            if (!event.target?.matches?.('.writer-pad textarea')) return;
-            const lines = event.target.value.split('\\n');
+          window.__writerSketchbookSyncFocusLine = () => {
+            const textarea = document.querySelector('.writer-pad textarea');
             const focusLine = document.querySelector('.focus-screen-line');
-            if (focusLine) focusLine.textContent = lines.at(-1) || ' ';
-          }, true);
+            if (!textarea || !focusLine) return;
+
+            const value = textarea.value;
+            const caret = textarea.selectionStart ?? value.length;
+            const logicalStart = value.lastIndexOf('\\n', Math.max(0, caret - 1)) + 1;
+            const nextBreak = value.indexOf('\\n', caret);
+            const logicalEnd = nextBreak < 0 ? value.length : nextBreak;
+            const logicalLine = value.slice(logicalStart, logicalEnd);
+            const lineCaret = caret - logicalStart;
+
+            if (!logicalLine) {
+              focusLine.textContent = ' ';
+              return;
+            }
+
+            const style = getComputedStyle(textarea);
+            const mirror = document.createElement('div');
+            const contentWidth = textarea.clientWidth
+              - parseFloat(style.paddingLeft)
+              - parseFloat(style.paddingRight);
+            Object.assign(mirror.style, {
+              position: 'fixed',
+              visibility: 'hidden',
+              pointerEvents: 'none',
+              left: '-10000px',
+              top: '0',
+              width: `${Math.max(1, contentWidth)}px`,
+              margin: '0',
+              padding: '0',
+              border: '0',
+              font: style.font,
+              fontFamily: style.fontFamily,
+              fontSize: style.fontSize,
+              fontWeight: style.fontWeight,
+              fontStyle: style.fontStyle,
+              letterSpacing: style.letterSpacing,
+              lineHeight: style.lineHeight,
+              textTransform: style.textTransform,
+              textIndent: style.textIndent,
+              tabSize: style.tabSize,
+              whiteSpace: 'pre-wrap',
+              overflowWrap: style.overflowWrap,
+              wordBreak: style.wordBreak,
+            });
+
+            const before = document.createTextNode(logicalLine.slice(0, lineCaret));
+            const marker = document.createElement('span');
+            marker.textContent = '\\u200b';
+            const after = document.createTextNode(logicalLine.slice(lineCaret));
+            mirror.append(before, marker, after);
+            document.body.appendChild(mirror);
+
+            const markerTop = marker.getBoundingClientRect().top;
+            const characterTop = index => {
+              const range = document.createRange();
+              const node = index < lineCaret ? before : after;
+              const offset = index < lineCaret ? index : index - lineCaret;
+              range.setStart(node, offset);
+              range.setEnd(node, offset + 1);
+              const top = range.getBoundingClientRect().top;
+              range.detach();
+              return top;
+            };
+            const onCaretRow = index => Math.abs(characterTop(index) - markerTop) < 1;
+
+            let visualStart = lineCaret;
+            while (visualStart > 0 && onCaretRow(visualStart - 1)) visualStart -= 1;
+            let visualEnd = lineCaret;
+            while (visualEnd < logicalLine.length && onCaretRow(visualEnd)) visualEnd += 1;
+
+            focusLine.textContent = logicalLine.slice(visualStart, visualEnd) || ' ';
+            mirror.remove();
+          };
+
+          const syncFocusLine = event => {
+            if (!event.target?.matches?.('.writer-pad textarea')) return;
+            requestAnimationFrame(window.__writerSketchbookSyncFocusLine);
+          };
+          document.addEventListener('input', syncFocusLine, true);
+          document.addEventListener('keyup', syncFocusLine, true);
+          document.addEventListener('click', syncFocusLine, true);
+          document.addEventListener('select', syncFocusLine, true);
           window.__writerSketchbookFocusLineInstalled = true;
         }
 
@@ -465,8 +708,16 @@ def index() -> None:
         render_workspace.refresh()
         render_footer.refresh()
 
-    def open_library() -> None:
-        switch_workspace(Workspace.LIBRARY)
+    def open_selected_library_chunk() -> None:
+        clip_id = state.selected_library_clip_id
+        if clip_id is None and state.session.clips:
+            clip_id = state.session.clips[0].id
+            state.selected_library_clip_id = clip_id
+        if clip_id is None:
+            state.save_status = "No chunks to open"
+            render_header.refresh()
+            return
+        open_clip(clip_id)
 
     def close_active_chunk() -> None:
         clip = state.session.active_clip
@@ -558,6 +809,69 @@ def index() -> None:
     def export_project() -> None:
         export_sequence()
 
+    def save_appearance() -> None:
+        preference_store.save(appearance)
+        apply_appearance()
+
+    def set_background(color: str) -> None:
+        if HEX_COLOR.fullmatch(color or ""):
+            appearance.background_color = color
+            save_appearance()
+
+    def set_toolbar_color(color: str) -> None:
+        if HEX_COLOR.fullmatch(color or ""):
+            appearance.toolbar_color = color
+            save_appearance()
+
+    def set_toolbar_intensity(intensity: int) -> None:
+        appearance.toolbar_intensity = max(0, min(100, intensity))
+        save_appearance()
+        render_workspace.refresh()
+
+    def set_interface_font_family(font_family: str) -> None:
+        if font_family in FONT_FAMILIES:
+            appearance.interface_font_family = font_family
+            save_appearance()
+
+    def set_interface_font_size(font_size: int) -> None:
+        appearance.interface_font_size = max(12, min(22, font_size))
+        save_appearance()
+        render_workspace.refresh()
+
+    def set_backlight(color: str) -> None:
+        if HEX_COLOR.fullmatch(color or ""):
+            appearance.backlight_color = color
+            save_appearance()
+
+    def set_intensity(intensity: int) -> None:
+        appearance.backlight_intensity = max(0, min(100, intensity))
+        save_appearance()
+        render_workspace.refresh()
+
+    def set_font_family(font_family: str) -> None:
+        if font_family in FONT_FAMILIES:
+            appearance.font_family = font_family
+            save_appearance()
+
+    def set_font_size(font_size: int) -> None:
+        appearance.font_size = max(14, min(32, font_size))
+        save_appearance()
+        render_workspace.refresh()
+
+    def restore_appearance_defaults() -> None:
+        defaults = AppearancePreferences()
+        appearance.background_color = defaults.background_color
+        appearance.backlight_color = defaults.backlight_color
+        appearance.backlight_intensity = defaults.backlight_intensity
+        appearance.font_family = defaults.font_family
+        appearance.font_size = defaults.font_size
+        appearance.toolbar_color = defaults.toolbar_color
+        appearance.toolbar_intensity = defaults.toolbar_intensity
+        appearance.interface_font_family = defaults.interface_font_family
+        appearance.interface_font_size = defaults.interface_font_size
+        save_appearance()
+        render_workspace.refresh()
+
     def open_clip(clip_id: str) -> None:
         state.session.open_clip(clip_id)
         switch_workspace(Workspace.WRITE)
@@ -633,7 +947,7 @@ def index() -> None:
                 )
                 _control_button(
                     "Open Chunk",
-                    open_library,
+                    open_selected_library_chunk,
                     disabled=state.project is None,
                     command=True,
                 )
@@ -705,8 +1019,22 @@ def index() -> None:
             )
         elif state.workspace is Workspace.FINAL:
             _final_workspace(state)
-        else:
+        elif state.workspace is Workspace.DRAFT:
             _draft_workspace(state)
+        else:
+            _preferences_workspace(
+                appearance,
+                set_toolbar_color,
+                set_toolbar_intensity,
+                set_interface_font_family,
+                set_interface_font_size,
+                set_background,
+                set_backlight,
+                set_intensity,
+                set_font_family,
+                set_font_size,
+                restore_appearance_defaults,
+            )
 
     @ui.refreshable
     def render_footer() -> None:
