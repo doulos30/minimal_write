@@ -88,6 +88,23 @@ class WritingSession:
         self.active_clip_id = None
         self.capturing_title = False
 
+    def delete_clip(self, clip_id: str) -> bool:
+        """Permanently remove a chunk and every sequence reference to it."""
+        if self.clip_by_id(clip_id) is None:
+            return False
+        self.repository.delete_clip(clip_id)
+        self.clips = [clip for clip in self.clips if clip.id != clip_id]
+        self.placements = [
+            placement
+            for placement in self.placements
+            if placement.clip_id != clip_id
+        ]
+        self.repository.save_sequence(self.placements)
+        if self.active_clip_id == clip_id:
+            self.active_clip_id = None
+            self.capturing_title = False
+        return True
+
     def placement_at(self, position: int) -> Placement | None:
         return next(
             (

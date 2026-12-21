@@ -908,6 +908,45 @@ def index() -> None:
         state.selected_library_clip_id = clip_id
         render_workspace.refresh()
 
+    def request_delete_library_clip(clip_id: str) -> None:
+        clip = state.session.clip_by_id(clip_id)
+        if clip is None:
+            return
+
+        dialog = ui.dialog()
+        with dialog, ui.card().classes("delete-chunk-dialog"):
+            ui.label("Delete chunk?").classes("workspace-title")
+            ui.label(clip.title).classes("delete-chunk-name")
+            ui.label(
+                "This permanently removes the local chunk and clears it from "
+                "every sequence position."
+            ).classes("delete-chunk-warning")
+            with ui.row().classes("delete-chunk-actions"):
+                _control_button("Cancel", dialog.close)
+
+                def confirm_delete() -> None:
+                    if not state.session.delete_clip(clip_id):
+                        dialog.close()
+                        return
+                    state.selected_library_clip_id = (
+                        state.session.clips[0].id if state.session.clips else None
+                    )
+                    if state.selected_placement_id is not None and not any(
+                        placement.id == state.selected_placement_id
+                        for placement in state.session.placements
+                    ):
+                        state.selected_placement_id = None
+                    state.save_status = f"Deleted: {clip.title}"
+                    dialog.close()
+                    refresh_all()
+
+                _control_button("Delete", confirm_delete)
+        dialog.open()
+
+    def request_delete_selected_library_chunk() -> None:
+        if state.selected_library_clip_id is not None:
+            request_delete_library_clip(state.selected_library_clip_id)
+
     def assign_sequence_clip(clip_id: str) -> None:
         state.selected_library_clip_id = clip_id
         if state.selected_sequence_position is None:
@@ -951,6 +990,13 @@ def index() -> None:
                     disabled=state.project is None,
                     command=True,
                 )
+                if state.workspace is Workspace.LIBRARY:
+                    _control_button(
+                        "Delete Chunk",
+                        request_delete_selected_library_chunk,
+                        disabled=state.selected_library_clip_id is None,
+                        command=True,
+                    )
                 _control_button(
                     "Save Chunk",
                     save_active_chunk,

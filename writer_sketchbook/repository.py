@@ -15,6 +15,8 @@ class Repository(Protocol):
 
     def save_clip(self, clip: Clip) -> None: ...
 
+    def delete_clip(self, clip_id: str) -> None: ...
+
     def load_sequence(self) -> list[Placement]: ...
 
     def save_sequence(self, placements: list[Placement]) -> None: ...
@@ -76,6 +78,10 @@ class SQLiteRepository:
                 """,
                 (clip.id, clip.title, clip.body, next_order),
             )
+
+    def delete_clip(self, clip_id: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
 
     def load_sequence(self) -> list[Placement]:
         with self._lock:

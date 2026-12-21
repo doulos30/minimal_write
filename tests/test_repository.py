@@ -127,5 +127,33 @@ class PersistenceTests(unittest.TestCase):
         self.assertIsNone(session.active_clip)
         self.assertEqual(session.clip_by_id(clip.id).title, "Saved draft")
 
+    def test_deleting_a_chunk_removes_it_and_its_sequence_references(self) -> None:
+        session = WritingSession(self.repository)
+        deleted = session.create_chunk()
+        session.assign_to_sequence(1, deleted.id)
+        session.assign_to_sequence(8, deleted.id)
+        preserved = session.create_chunk()
+        session.assign_to_sequence(4, preserved.id)
+        session.open_clip(deleted.id)
+
+        self.assertTrue(session.delete_clip(deleted.id))
+
+        self.assertIsNone(session.clip_by_id(deleted.id))
+        self.assertIsNone(session.active_clip)
+        self.assertIsNone(session.placement_at(1))
+        self.assertIsNone(session.placement_at(8))
+        self.assertEqual(session.placement_at(4).clip_id, preserved.id)
+
+        reloaded = WritingSession(self.repository)
+        self.assertIsNone(reloaded.clip_by_id(deleted.id))
+        self.assertEqual(reloaded.placement_at(4).clip_id, preserved.id)
+
+    def test_deleting_an_unknown_chunk_changes_nothing(self) -> None:
+        session = WritingSession(self.repository)
+        clip = session.create_chunk()
+
+        self.assertFalse(session.delete_clip("missing"))
+        self.assertIsNotNone(session.clip_by_id(clip.id))
+
 if __name__ == "__main__":
     unittest.main()

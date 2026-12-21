@@ -680,6 +680,33 @@ body {
   white-space: pre-wrap;
 }
 
+.delete-chunk-dialog {
+  width: min(92vw, 520px);
+  padding: 22px;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: var(--interface-font-family);
+}
+
+.delete-chunk-name {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.delete-chunk-warning {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.delete-chunk-actions {
+  width: 100%;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
 .sequence-step-grid {
   display: grid;
   width: 100%;
