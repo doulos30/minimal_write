@@ -19,6 +19,10 @@
   --toolbar-color: #bfc0b7;
   --toolbar-intensity: 100%;
   --interface-font-size: 16px;
+  --focus-screen-font-size: 20px;
+  --focus-screen-zoom: 1;
+  --focus-screen-lines: 1;
+  --focus-screen-panel-intensity: 100%;
 
   /* Secondary focus-line screen */
   --focus-screen-background: #aeb2a7;
@@ -152,15 +156,24 @@ body {
     var(--toolbar-color) var(--toolbar-intensity),
     var(--paper)
   );
-  opacity: 0.62;
-  transition: opacity 100ms linear, background 100ms linear;
+  opacity: 1;
+  transition: background 100ms linear;
   flex: 0 0 auto;
+}
+
+.main-menu-panel:not(.console-active):not(:focus-within) .main-menu-title,
+.main-menu-panel:not(.console-active):not(:focus-within) .main-menu-actions {
+  opacity: 0.62;
 }
 
 .main-menu-panel.console-active,
 .main-menu-panel:focus-within {
   color: var(--ink);
-  background: var(--focus-screen-background);
+  background: color-mix(
+    in srgb,
+    var(--toolbar-color) var(--toolbar-intensity),
+    var(--paper)
+  );
   opacity: 1;
 }
 
@@ -395,37 +408,64 @@ body {
 
 /* Narrow drafting display beneath the main writing page. */
 .focus-screen {
+  position: relative;
   width: min(100%, var(--writer-pad-max-width));
   min-height: var(--focus-screen-height);
   margin: auto auto var(--focus-screen-bottom-gap);
-  padding: 10px 14px;
+  padding: 10px var(--writer-pad-padding-inline);
   align-items: center;
-  gap: 10px;
+  gap: 0;
   flex-wrap: nowrap;
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(
+    in srgb,
+    var(--line) var(--focus-screen-panel-intensity),
+    transparent
+  );
   border-radius: 2px;
   color: var(--focus-screen-color);
-  background: var(--focus-screen-background);
+  background: color-mix(
+    in srgb,
+    var(--focus-screen-background) var(--focus-screen-panel-intensity),
+    transparent
+  );
 }
 
 .focus-screen-prompt {
-  flex: 0 0 auto;
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
   color: var(--muted);
   font-weight: 700;
 }
 
 .focus-screen-line {
   display: block;
-  height: 1.3em;
+  height: auto;
   min-width: 0;
+  padding: 0.15em 0.75em;
+  box-sizing: border-box;
   flex: 1 1 auto;
   overflow: hidden;
-  font-family: var(--writer-font-family);
-  font-size: var(--writer-font-size);
+  font-family: "Courier New", Courier, monospace;
+  font-size: var(--focus-screen-font-size);
   line-height: 1.3;
   text-overflow: clip;
   white-space: pre;
+}
+
+.focus-screen-row {
+  height: 1.3em;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.focus-screen-caret {
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  border-left: 2px solid var(--focus-screen-color);
+  vertical-align: -0.12em;
 }
 
 .reading-column {
@@ -512,6 +552,19 @@ body {
   text-transform: uppercase;
 }
 
+.theme-controls {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto;
+  align-items: end;
+  gap: 14px;
+}
+
+.theme-name-entry .q-field__control::before,
+.theme-name-entry .q-field__control::after {
+  border-bottom: 1px solid var(--line) !important;
+}
+
 .preference-separator {
   margin: 4px 0;
   background: var(--line);
@@ -573,6 +626,43 @@ body {
   font-family: var(--writer-font-family);
   font-size: var(--writer-font-size);
   line-height: var(--writer-line-height);
+}
+
+.appearance-preview-footer {
+  margin: 16px -16px -16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  background: color-mix(
+    in srgb,
+    var(--toolbar-color) var(--toolbar-intensity),
+    var(--paper)
+  );
+  font-family: var(--interface-font-family);
+  font-size: var(--interface-font-size);
+  text-transform: uppercase;
+}
+
+.focus-capacity-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.focus-capacity-item {
+  gap: 4px;
+}
+
+.focus-capacity-value {
+  color: var(--ink);
+  font-size: 1.65rem;
+  font-weight: 700;
+}
+
+.focus-capacity-summary {
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 .sequence-grid {
@@ -869,6 +959,10 @@ body {
   }
 
   .preference-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-controls {
     grid-template-columns: 1fr;
   }
 }

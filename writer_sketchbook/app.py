@@ -17,6 +17,7 @@ from writer_sketchbook.preferences import (
     HEX_COLOR,
     AppearancePreferences,
     PreferenceStore,
+    ThemeStore,
 )
 from writer_sketchbook.session import WritingSession
 from writer_sketchbook.theme import APP_CSS
@@ -26,12 +27,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATABASE_PATH = PROJECT_ROOT / "data" / "writer_sketchbook.db"
 PROJECTS_PATH = PROJECT_ROOT / "data" / "projects"
 PREFERENCES_PATH = PROJECT_ROOT / "data" / "preferences.json"
+THEMES_PATH = PROJECT_ROOT / "data" / "themes.json"
 FONT_FAMILIES = {
     "serif": 'Georgia, "Times New Roman", serif',
     "sans": 'Arial, Helvetica, sans-serif',
     "monospace": '"Courier New", Courier, monospace',
     "system": 'system-ui, -apple-system, "Segoe UI", sans-serif',
 }
+FOCUS_BASE_COLUMNS = 80
 
 
 class Workspace(Enum):
@@ -66,6 +69,7 @@ class PageState:
     save_status: str = "Closed"
     project: Project | None = None
     project_panel: str = "menu"
+    active_theme_name: str = "Custom"
 
 
 def _control_button(
@@ -371,6 +375,10 @@ def _draft_workspace(state: PageState) -> None:
 
 def _preferences_workspace(
     preferences: AppearancePreferences,
+    theme_names: list[str],
+    active_theme_name: str,
+    apply_theme: Callable[[str], None],
+    save_theme: Callable[[str], None],
     set_toolbar_color: Callable[[str], None],
     set_toolbar_intensity: Callable[[int], None],
     set_interface_font_family: Callable[[str], None],
@@ -380,13 +388,35 @@ def _preferences_workspace(
     set_intensity: Callable[[int], None],
     set_font_family: Callable[[str], None],
     set_font_size: Callable[[int], None],
+    set_focus_screen_zoom: Callable[[float], None],
+    set_focus_screen_lines: Callable[[int], None],
+    set_focus_screen_panel_intensity: Callable[[int], None],
     restore_defaults: Callable[[], None],
 ) -> None:
+    focus_columns = max(
+        1,
+        int(FOCUS_BASE_COLUMNS / preferences.focus_screen_zoom),
+    )
+    focus_capacity = focus_columns * preferences.focus_screen_lines
     with ui.column().classes("workspace preferences-workspace"):
         ui.label("Preferences").classes("workspace-title")
         with ui.column().classes("preferences-panel"):
             ui.label("Theme").classes("preference-section-title")
-            ui.label("Custom").classes("theme-value")
+            with ui.element("div").classes("theme-controls"):
+                ui.select(
+                    ["Custom", *theme_names],
+                    label="Current theme",
+                    value=active_theme_name,
+                    on_change=lambda event: apply_theme(event.value),
+                ).classes("preference-control")
+                theme_name_input = ui.input(
+                    label="Save current settings as",
+                    placeholder="Theme name",
+                ).props("borderless").classes("preference-control theme-name-entry")
+                _control_button(
+                    "Save Theme",
+                    lambda: save_theme(theme_name_input.value or ""),
+                )
 
             ui.separator().classes("preference-separator")
             ui.label("Interface / Toolbar").classes("preference-section-title")
@@ -477,6 +507,60 @@ def _preferences_workspace(
                         "change", lambda event: set_font_size(int(event.args))
                     )
 
+            ui.label("Focus Viewer").classes("preference-section-title")
+            ui.label(
+                f"Focus screen zoom: {preferences.focus_screen_zoom:.1f}×"
+            ).classes("preference-label")
+            focus_zoom_slider = ui.slider(
+                min=1.0,
+                max=2.5,
+                step=0.1,
+                value=preferences.focus_screen_zoom,
+            ).props("label")
+            focus_zoom_slider.on(
+                "change",
+                lambda event: set_focus_screen_zoom(float(event.args)),
+            )
+            ui.label(
+                f"LCD rows: {preferences.focus_screen_lines}"
+            ).classes("preference-label")
+            focus_lines_slider = ui.slider(
+                min=1,
+                max=4,
+                step=1,
+                value=preferences.focus_screen_lines,
+            ).props("label")
+            focus_lines_slider.on(
+                "change",
+                lambda event: set_focus_screen_lines(int(event.args)),
+            )
+            ui.label(
+                "LCD panel intensity: "
+                f"{preferences.focus_screen_panel_intensity}%"
+            ).classes("preference-label")
+            focus_panel_slider = ui.slider(
+                min=0,
+                max=100,
+                value=preferences.focus_screen_panel_intensity,
+            ).props("label")
+            focus_panel_slider.on(
+                "change",
+                lambda event: set_focus_screen_panel_intensity(int(event.args)),
+            )
+            with ui.element("div").classes("focus-capacity-grid"):
+                with ui.column().classes("focus-capacity-item"):
+                    ui.label("Columns").classes("preference-label")
+                    ui.label(str(focus_columns)).classes("focus-capacity-value")
+                with ui.column().classes("focus-capacity-item"):
+                    ui.label("Total character capacity").classes(
+                        "preference-label"
+                    )
+                    ui.label(str(focus_capacity)).classes("focus-capacity-value")
+            ui.label(
+                f"Simulated LCD · {focus_columns} columns × "
+                f"{preferences.focus_screen_lines} rows"
+            ).classes("focus-capacity-summary")
+
             with ui.element("div").classes("appearance-preview"):
                 ui.label("Project  Write  Library  Sequence").classes(
                     "appearance-preview-toolbar"
@@ -485,6 +569,9 @@ def _preferences_workspace(
                 ui.label(
                     "The writer chooses the page, the light, and the type."
                 ).classes("appearance-preview-text")
+                ui.label(
+                    "Command   New   Open   Save        Mode: Write"
+                ).classes("appearance-preview-footer")
 
             _control_button("Restore Defaults", restore_defaults)
 
@@ -494,6 +581,7 @@ def index() -> None:
     repository = SQLiteRepository(":memory:")
     project_catalog = ProjectCatalog(PROJECTS_PATH)
     preference_store = PreferenceStore(PREFERENCES_PATH)
+    theme_store = ThemeStore(THEMES_PATH)
     appearance = preference_store.load()
     session = WritingSession(repository)
     state = PageState(
@@ -520,6 +608,10 @@ def index() -> None:
             root.setProperty('--backlight-intensity', {json.dumps(f'{appearance.backlight_intensity}%')});
             root.setProperty('--writer-font-family', {json.dumps(font_family)});
             root.setProperty('--writer-font-size', {json.dumps(f'{appearance.font_size}px')});
+            root.setProperty('--focus-screen-font-size', {json.dumps(f'{appearance.font_size * appearance.focus_screen_zoom:.1f}px')});
+            root.setProperty('--focus-screen-zoom', {json.dumps(str(appearance.focus_screen_zoom))});
+            root.setProperty('--focus-screen-lines', {json.dumps(str(appearance.focus_screen_lines))});
+            root.setProperty('--focus-screen-panel-intensity', {json.dumps(f'{appearance.focus_screen_panel_intensity}%')});
             root.setProperty('--toolbar-color', {json.dumps(appearance.toolbar_color)});
             root.setProperty('--toolbar-intensity', {json.dumps(f'{appearance.toolbar_intensity}%')});
             root.setProperty('--interface-font-family', {json.dumps(interface_font_family)});
@@ -538,19 +630,37 @@ def index() -> None:
 
             const value = textarea.value;
             const caret = textarea.selectionStart ?? value.length;
-            const logicalStart = value.lastIndexOf('\\n', Math.max(0, caret - 1)) + 1;
-            const nextBreak = value.indexOf('\\n', caret);
-            const logicalEnd = nextBreak < 0 ? value.length : nextBreak;
-            const logicalLine = value.slice(logicalStart, logicalEnd);
-            const lineCaret = caret - logicalStart;
-
-            if (!logicalLine) {
-              focusLine.textContent = ' ';
-              return;
+            const viewerLines = Math.max(
+              1,
+              Math.min(
+                4,
+                parseInt(
+                  getComputedStyle(document.documentElement)
+                    .getPropertyValue('--focus-screen-lines'),
+                  10,
+                ) || 1,
+              ),
+            );
+            let contextStart = 0;
+            let searchFrom = Math.max(0, caret - 1);
+            for (let index = 0; index < viewerLines; index += 1) {
+              const previousBreak = value.lastIndexOf('\\n', searchFrom);
+              if (previousBreak < 0) {
+                contextStart = 0;
+                break;
+              }
+              contextStart = previousBreak + 1;
+              searchFrom = Math.max(0, previousBreak - 1);
             }
+            const nextBreak = value.indexOf('\\n', caret);
+            const contextEnd = nextBreak < 0 ? value.length : nextBreak;
+            const contextText = value.slice(contextStart, contextEnd);
+            const contextCaret = caret - contextStart;
 
             const style = getComputedStyle(textarea);
             const mirror = document.createElement('div');
+            // The writing pad is the single source of truth for wrapping.
+            // The lower display mirrors its current visual row; zoom is paint-only.
             const contentWidth = textarea.clientWidth
               - parseFloat(style.paddingLeft)
               - parseFloat(style.paddingRight);
@@ -579,18 +689,18 @@ def index() -> None:
               wordBreak: style.wordBreak,
             });
 
-            const before = document.createTextNode(logicalLine.slice(0, lineCaret));
+            const before = document.createTextNode(contextText.slice(0, contextCaret));
             const marker = document.createElement('span');
             marker.textContent = '\\u200b';
-            const after = document.createTextNode(logicalLine.slice(lineCaret));
+            const after = document.createTextNode(contextText.slice(contextCaret));
             mirror.append(before, marker, after);
             document.body.appendChild(mirror);
 
             const markerTop = marker.getBoundingClientRect().top;
             const characterTop = index => {
               const range = document.createRange();
-              const node = index < lineCaret ? before : after;
-              const offset = index < lineCaret ? index : index - lineCaret;
+              const node = index < contextCaret ? before : after;
+              const offset = index < contextCaret ? index : index - contextCaret;
               range.setStart(node, offset);
               range.setEnd(node, offset + 1);
               const top = range.getBoundingClientRect().top;
@@ -599,23 +709,268 @@ def index() -> None:
             };
             const onCaretRow = index => Math.abs(characterTop(index) - markerTop) < 1;
 
-            let visualStart = lineCaret;
-            while (visualStart > 0 && onCaretRow(visualStart - 1)) visualStart -= 1;
-            let visualEnd = lineCaret;
-            while (visualEnd < logicalLine.length && onCaretRow(visualEnd)) visualEnd += 1;
+            let visualStart = contextCaret;
+            while (
+              visualStart > 0
+              && contextText[visualStart - 1] !== '\\n'
+              && onCaretRow(visualStart - 1)
+            ) {
+              visualStart -= 1;
+            }
+            let visualEnd = contextCaret;
+            while (visualEnd < contextText.length && onCaretRow(visualEnd)) visualEnd += 1;
 
-            focusLine.textContent = logicalLine.slice(visualStart, visualEnd) || ' ';
+            const rows = [contextText.slice(visualStart, visualEnd) || ' '];
+            let scan = visualStart - 1;
+            if (scan >= 0 && contextText[scan] === '\\n') scan -= 1;
+            while (rows.length < viewerLines && scan >= 0) {
+              if (contextText[scan] === '\\n') {
+                rows.unshift(' ');
+                scan -= 1;
+                continue;
+              }
+              const rowTop = characterTop(scan);
+              let rowStart = scan;
+              while (
+                rowStart > 0
+                && contextText[rowStart - 1] !== '\\n'
+                && Math.abs(characterTop(rowStart - 1) - rowTop) < 1
+              ) {
+                rowStart -= 1;
+              }
+              rows.unshift(contextText.slice(rowStart, scan + 1) || ' ');
+              scan = rowStart - 1;
+              if (scan >= 0 && contextText[scan] === '\\n') scan -= 1;
+            }
+
+            focusLine.textContent = rows.join('\\n');
             mirror.remove();
+          };
+
+          // Replace caret-row mirroring with a continuous LCD-style stream.
+          // Each generated line begins exactly where the prior line ended.
+          window.__writerSketchbookFocusAnchor = 0;
+          window.__writerSketchbookFocusReviewing = false;
+          window.__writerSketchbookBuildFocusLines = (value, capacity) => {
+            const lines = [];
+            let position = 0;
+            while (position < value.length) {
+              if (value[position] === '\\n') {
+                lines.push({start: position, end: position + 1, text: ' '});
+                position += 1;
+                continue;
+              }
+
+              const nextBreak = value.indexOf('\\n', position);
+              const paragraphEnd = nextBreak < 0 ? value.length : nextBreak;
+              let lineEnd = Math.min(position + capacity, paragraphEnd);
+
+              if (lineEnd < paragraphEnd) {
+                let wordBreak = -1;
+                for (let index = lineEnd; index > position; index -= 1) {
+                  if (value[index - 1] === ' ' || value[index - 1] === '\\t') {
+                    wordBreak = index - 1;
+                    break;
+                  }
+                }
+                if (wordBreak > position) lineEnd = wordBreak + 1;
+              }
+
+              let nextPosition = lineEnd;
+              while (
+                nextPosition < paragraphEnd
+                && (value[nextPosition] === ' ' || value[nextPosition] === '\\t')
+              ) {
+                nextPosition += 1;
+              }
+
+              lines.push({
+                start: position,
+                end: nextPosition,
+                text: value.slice(position, lineEnd) || ' ',
+              });
+              position = nextPosition;
+              if (position === paragraphEnd && paragraphEnd < value.length) {
+                position += 1;
+              }
+            }
+            if (!lines.length || value.endsWith('\\n')) {
+              lines.push({start: value.length, end: value.length, text: ' '});
+            }
+            return lines;
+          };
+
+          window.__writerSketchbookSyncFocusLine = (followCaret = true) => {
+            const textarea = document.querySelector('.writer-pad textarea');
+            const focusLine = document.querySelector('.focus-screen-line');
+            if (!textarea || !focusLine) return;
+
+            const rootStyle = getComputedStyle(document.documentElement);
+            const viewerRows = Math.max(
+              1,
+              Math.min(
+                4,
+                parseInt(rootStyle.getPropertyValue('--focus-screen-lines'), 10) || 1,
+              ),
+            );
+            const zoom = Math.max(
+              1,
+              parseFloat(rootStyle.getPropertyValue('--focus-screen-zoom')) || 1,
+            );
+            const focusStyle = getComputedStyle(focusLine);
+            const measuringCanvas = document.createElement('canvas');
+            const measuringContext = measuringCanvas.getContext('2d');
+            measuringContext.font = focusStyle.font;
+            const cellWidth = Math.max(
+              1,
+              measuringContext.measureText('M').width,
+            );
+            const physicalColumns = Math.max(
+              1,
+              Math.floor(
+                (
+                  focusLine.clientWidth
+                  - parseFloat(focusStyle.paddingLeft)
+                  - parseFloat(focusStyle.paddingRight)
+                ) / cellWidth
+              ) - 1,
+            );
+            const capacity = Math.max(
+              1,
+              Math.min(Math.floor(80 / zoom), physicalColumns),
+            );
+            const lines = window.__writerSketchbookBuildFocusLines(
+              textarea.value,
+              capacity,
+            );
+            window.__writerSketchbookFocusLines = lines;
+            const caret = textarea.selectionStart ?? textarea.value.length;
+            let caretLine = lines.findIndex(
+              line => caret >= line.start && caret < line.end,
+            );
+            if (caretLine < 0) caretLine = lines.length - 1;
+
+            if (followCaret || !window.__writerSketchbookFocusReviewing) {
+              window.__writerSketchbookFocusAnchor = Math.max(
+                0,
+                caretLine - viewerRows + 1,
+              );
+              window.__writerSketchbookFocusReviewing = false;
+            }
+
+            const maximumAnchor = Math.max(0, lines.length - viewerRows);
+            window.__writerSketchbookFocusAnchor = Math.max(
+              0,
+              Math.min(window.__writerSketchbookFocusAnchor, maximumAnchor),
+            );
+            focusLine.replaceChildren();
+            const visibleLines = lines.slice(
+              window.__writerSketchbookFocusAnchor,
+              window.__writerSketchbookFocusAnchor + viewerRows,
+            );
+            visibleLines.forEach((line, rowIndex) => {
+              const absoluteLineIndex =
+                window.__writerSketchbookFocusAnchor + rowIndex;
+              const row = document.createElement('div');
+              row.className = 'focus-screen-row';
+              if (absoluteLineIndex !== caretLine) {
+                row.textContent = line.text;
+                focusLine.appendChild(row);
+                return;
+              }
+
+              const caretOffset = Math.max(
+                0,
+                Math.min(caret - line.start, line.text.length),
+              );
+              row.appendChild(
+                document.createTextNode(line.text.slice(0, caretOffset)),
+              );
+              const caretCell = document.createElement('span');
+              caretCell.className = 'focus-screen-caret';
+              row.appendChild(caretCell);
+              if (caretOffset < line.text.length) {
+                row.appendChild(
+                  document.createTextNode(line.text.slice(caretOffset)),
+                );
+              }
+              focusLine.appendChild(row);
+            });
+            focusLine.dataset.capacity = String(capacity);
           };
 
           const syncFocusLine = event => {
             if (!event.target?.matches?.('.writer-pad textarea')) return;
-            requestAnimationFrame(window.__writerSketchbookSyncFocusLine);
+            if (
+              window.__writerSketchbookFocusReviewing
+              && (
+                event.type === 'select'
+                || (
+                  event.type === 'keyup'
+                  && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+                )
+              )
+            ) return;
+            window.__writerSketchbookFocusReviewing = false;
+            requestAnimationFrame(() =>
+              window.__writerSketchbookSyncFocusLine(true)
+            );
           };
+          document.addEventListener('keydown', event => {
+            if (!event.target?.matches?.('.writer-pad textarea')) return;
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            const textarea = event.target;
+            const lines = window.__writerSketchbookFocusLines || [];
+            if (!lines.length) return;
+            const caret = textarea.selectionStart ?? 0;
+            let currentLine = lines.findIndex(
+              line => caret >= line.start && caret < line.end,
+            );
+            if (currentLine < 0) currentLine = lines.length - 1;
+            const targetLine = Math.max(
+              0,
+              Math.min(
+                lines.length - 1,
+                currentLine + (event.key === 'ArrowDown' ? 1 : -1),
+              ),
+            );
+            if (targetLine === currentLine) return;
+            const currentColumn = Math.max(
+              0,
+              Math.min(
+                caret - lines[currentLine].start,
+                lines[currentLine].text.length,
+              ),
+            );
+            const targetOffset = lines[targetLine].start + Math.min(
+              currentColumn,
+              lines[targetLine].text.length,
+            );
+            textarea.setSelectionRange(targetOffset, targetOffset);
+            window.__writerSketchbookFocusReviewing = false;
+            requestAnimationFrame(() =>
+              window.__writerSketchbookSyncFocusLine(true)
+            );
+          }, true);
           document.addEventListener('input', syncFocusLine, true);
           document.addEventListener('keyup', syncFocusLine, true);
           document.addEventListener('click', syncFocusLine, true);
           document.addEventListener('select', syncFocusLine, true);
+          document.addEventListener('pointerdown', event => {
+            if (!event.target?.closest?.('.focus-screen')) return;
+            event.preventDefault();
+            const textarea = document.querySelector('.writer-pad textarea');
+            if (!textarea) return;
+            textarea.focus({preventScroll: true});
+            window.__writerSketchbookFocusReviewing = false;
+            requestAnimationFrame(() =>
+              window.__writerSketchbookSyncFocusLine(true)
+            );
+          }, true);
+          window.addEventListener('resize', () => {
+            requestAnimationFrame(window.__writerSketchbookSyncFocusLine);
+          });
           window.__writerSketchbookFocusLineInstalled = true;
         }
 
@@ -809,9 +1164,44 @@ def index() -> None:
     def export_project() -> None:
         export_sequence()
 
+    def copy_appearance(source: AppearancePreferences) -> None:
+        for field_name in AppearancePreferences.__dataclass_fields__:
+            setattr(appearance, field_name, getattr(source, field_name))
+
     def save_appearance() -> None:
+        state.active_theme_name = "Custom"
         preference_store.save(appearance)
         apply_appearance()
+
+    def apply_saved_theme(name: str) -> None:
+        if name == "Custom":
+            state.active_theme_name = "Custom"
+            render_workspace.refresh()
+            return
+        saved_theme = theme_store.load_all().get(name)
+        if saved_theme is None:
+            state.save_status = f"Theme not found: {name}"
+            render_header.refresh()
+            return
+        copy_appearance(saved_theme)
+        state.active_theme_name = name
+        preference_store.save(appearance)
+        apply_appearance()
+        state.save_status = f"Theme: {name}"
+        render_header.refresh()
+        render_workspace.refresh()
+
+    def save_current_theme(name: str) -> None:
+        try:
+            saved_name = theme_store.save_theme(name, appearance)
+        except ValueError as error:
+            state.save_status = str(error)
+            render_header.refresh()
+            return
+        state.active_theme_name = saved_name
+        state.save_status = f"Saved theme: {saved_name}"
+        render_header.refresh()
+        render_workspace.refresh()
 
     def set_background(color: str) -> None:
         if HEX_COLOR.fullmatch(color or ""):
@@ -858,6 +1248,21 @@ def index() -> None:
         save_appearance()
         render_workspace.refresh()
 
+    def set_focus_screen_zoom(zoom: float) -> None:
+        appearance.focus_screen_zoom = max(1.0, min(2.5, round(zoom, 1)))
+        save_appearance()
+        render_workspace.refresh()
+
+    def set_focus_screen_lines(lines: int) -> None:
+        appearance.focus_screen_lines = max(1, min(4, lines))
+        save_appearance()
+        render_workspace.refresh()
+
+    def set_focus_screen_panel_intensity(intensity: int) -> None:
+        appearance.focus_screen_panel_intensity = max(0, min(100, intensity))
+        save_appearance()
+        render_workspace.refresh()
+
     def restore_appearance_defaults() -> None:
         defaults = AppearancePreferences()
         appearance.background_color = defaults.background_color
@@ -869,6 +1274,11 @@ def index() -> None:
         appearance.toolbar_intensity = defaults.toolbar_intensity
         appearance.interface_font_family = defaults.interface_font_family
         appearance.interface_font_size = defaults.interface_font_size
+        appearance.focus_screen_zoom = defaults.focus_screen_zoom
+        appearance.focus_screen_lines = defaults.focus_screen_lines
+        appearance.focus_screen_panel_intensity = (
+            defaults.focus_screen_panel_intensity
+        )
         save_appearance()
         render_workspace.refresh()
 
@@ -1070,6 +1480,10 @@ def index() -> None:
         else:
             _preferences_workspace(
                 appearance,
+                sorted(theme_store.load_all(), key=str.casefold),
+                state.active_theme_name,
+                apply_saved_theme,
+                save_current_theme,
                 set_toolbar_color,
                 set_toolbar_intensity,
                 set_interface_font_family,
@@ -1079,6 +1493,9 @@ def index() -> None:
                 set_intensity,
                 set_font_family,
                 set_font_size,
+                set_focus_screen_zoom,
+                set_focus_screen_lines,
+                set_focus_screen_panel_intensity,
                 restore_appearance_defaults,
             )
 
