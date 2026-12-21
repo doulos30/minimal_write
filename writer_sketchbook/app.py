@@ -221,7 +221,7 @@ def _project_workspace(
 
 def _sequence_workspace(
     state: PageState,
-    select_position: Callable[[int], None],
+    select_position: Callable[[int, bool], None],
     open_selected: Callable[[], None],
     remove_selected: Callable[[], None],
     assign_clip: Callable[[str], None],
@@ -240,20 +240,20 @@ def _sequence_workspace(
                     clip = session.clip_by_id(placement.clip_id)
                     title = clip.title if clip is not None else "Missing chunk"
                     classes = "sequence-step"
-                    if position == state.selected_sequence_position:
-                        classes += " selected"
-                    ui.button(
-                        f"{position + 1:02d}  {title}",
-                        on_click=lambda selected=position: select_position(selected),
-                    ).props("flat no-caps").classes(classes)
                 else:
+                    title = "Empty"
                     classes = "sequence-step empty"
-                    if position == state.selected_sequence_position:
-                        classes += " selected"
-                    ui.button(
-                        f"{position + 1:02d}  Empty",
-                        on_click=lambda selected=position: select_position(selected),
-                    ).props("flat no-caps").classes(classes)
+                if position == state.selected_sequence_position:
+                    classes += " selected"
+                step = ui.button(
+                    f"{position + 1:02d}  {title}",
+                    on_click=lambda selected=position: select_position(selected, False),
+                ).props("flat no-caps").classes(classes)
+                step.on(
+                    "keydown.enter.prevent.stop",
+                    lambda selected=position: select_position(selected, True),
+                    js_handler="event => { if (!event.repeat) emit(); }",
+                )
 
         selected_placement = (
             session.placement_at(state.selected_sequence_position)
@@ -277,10 +277,15 @@ def _sequence_workspace(
                     classes = "project-file"
                     if clip.id == state.selected_library_clip_id:
                         classes += " selected"
-                    ui.button(
+                    file_button = ui.button(
                         clip.title or "Untitled",
                         on_click=lambda selected=clip.id: assign_clip(selected),
                     ).props("flat no-caps").classes(classes)
+                    file_button.on(
+                        "keydown.enter.prevent.stop",
+                        lambda selected=clip.id: assign_clip(selected),
+                        js_handler="event => { if (!event.repeat) emit(); }",
+                    )
         else:
             ui.label("This project has no chunks yet.").classes("empty-message")
 
@@ -384,7 +389,9 @@ def _final_workspace(state: PageState, export_sequence: Callable[[], None]) -> N
         if not sequenced_clips:
             ui.label("The sequence is empty.").classes("empty-message")
             return
-        with ui.column().classes("sequence-viewer"):
+        with ui.column().props(
+            'tabindex=0 role=region aria-label="Sequence text"'
+        ).classes("sequence-viewer"):
             for position, clip in enumerate(sequenced_clips, start=1):
                 with ui.element("section").classes("viewer-section"):
                     ui.label(f"{position:02d}  {clip.title}").classes(
@@ -408,7 +415,9 @@ def _draft_workspace(state: PageState, export_sequence: Callable[[], None]) -> N
                     "Export", export_sequence, disabled=not bool(compiled_text)
                 )
         if compiled_text:
-            ui.label(compiled_text).classes("reading-column draft-page")
+            ui.label(compiled_text).props(
+                'tabindex=0 role=region aria-label="Draft text"'
+            ).classes("reading-column draft-page")
         else:
             ui.label("The sequence is empty.").classes("empty-message")
 
@@ -1082,16 +1091,70 @@ def index() -> None:
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
-              if (menuIsOpen()) window.__writerSketchbookCloseCommandMenu(true);
-              else window.__writerSketchbookOpenCommandMenu();
+              if (menuIsOpen()) {
+                window.__writerSketchbookCloseCommandMenu(true);
+              } else if (document.activeElement?.closest?.('.project-file-viewer')) {
+                const step = document.querySelector('.sequence-step.selected')
+                  || document.querySelector('.sequence-step');
+                step?.focus();
+              } else {
+                window.__writerSketchbookOpenCommandMenu();
+              }
               return;
             }
 
             const inCommandMenu = menuIsOpen();
             if (!inCommandMenu) {
+              const readingPage = document.querySelector('.draft-page, .sequence-viewer');
               const library = document.querySelector('.library-file-list');
               const project = document.querySelector('.project-workspace');
               const active = document.activeElement;
+              const sequenceGrid = active?.closest?.('.sequence-step-grid');
+              const chunkList = active?.closest?.('.project-file-viewer');
+              if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                if (sequenceGrid && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+                  const steps = enabledButtons('.sequence-step-grid .sequence-step');
+                  const index = steps.indexOf(active);
+                  if (index >= 0) {
+                    event.preventDefault();
+                    const columns = getComputedStyle(sequenceGrid).gridTemplateColumns.split(' ').length;
+                    const offset = {
+                      ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns,
+                    }[event.key];
+                    steps[Math.max(0, Math.min(steps.length - 1, index + offset))]?.focus();
+                    return;
+                  }
+                }
+                if (chunkList && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+                  const files = enabledButtons('.project-file-viewer .project-file');
+                  const index = files.indexOf(active);
+                  if (index >= 0) {
+                    event.preventDefault();
+                    const offset = event.key === 'ArrowUp' ? -1 : 1;
+                    files[(index + offset + files.length) % files.length]?.focus();
+                    return;
+                  }
+                }
+              }
+              if (
+                readingPage && (active === document.body || readingPage.contains(active))
+                && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)
+              ) {
+                event.preventDefault();
+                const text = readingPage.querySelector('.viewer-section-body') || readingPage;
+                const lineHeight = parseFloat(getComputedStyle(text).lineHeight) || 24;
+                const pageHeight = Math.max(lineHeight, readingPage.clientHeight - lineHeight);
+                switch (event.key) {
+                  case 'ArrowUp': readingPage.scrollTop -= lineHeight; break;
+                  case 'ArrowDown': readingPage.scrollTop += lineHeight; break;
+                  case 'PageUp': readingPage.scrollTop -= pageHeight; break;
+                  case 'PageDown': readingPage.scrollTop += pageHeight; break;
+                  case 'Home': readingPage.scrollTop = 0; break;
+                  case 'End': readingPage.scrollTop = readingPage.scrollHeight; break;
+                }
+                return;
+              }
               if (
                 library && (active === document.body || library.contains(active))
                 && !event.altKey && !event.ctrlKey && !event.metaKey
@@ -1177,6 +1240,20 @@ def index() -> None:
         render_workspace.refresh()
         render_footer.refresh()
 
+    def focus_sequence_selection(focus_chunks: bool = False) -> None:
+        ui.run_javascript(
+            f"""
+            requestAnimationFrame(() => {{
+              if (document.querySelector('.main-menu-panel.menu-open')) return;
+              const step = document.querySelector('.sequence-step.selected')
+                || document.querySelector('.sequence-step');
+              const chunk = document.querySelector('.project-file.selected')
+                || document.querySelector('.project-file');
+              ({json.dumps(focus_chunks)} ? chunk || step : step)?.focus();
+            }});
+            """
+        )
+
     def switch_workspace(
         workspace: Workspace,
         *,
@@ -1197,6 +1274,8 @@ def index() -> None:
             if state.selected_library_clip_id not in clip_ids:
                 state.selected_library_clip_id = clip_ids[0]
         refresh_all()
+        if workspace is Workspace.SEQUENCE:
+            focus_sequence_selection()
 
     def return_to_previous_workspace() -> None:
         if not state.workspace_history:
@@ -1456,11 +1535,12 @@ def index() -> None:
         state.session.open_clip(clip_id)
         switch_workspace(Workspace.WRITE, force_refresh=True)
 
-    def select_sequence_position(position: int) -> None:
+    def select_sequence_position(position: int, focus_chunks: bool) -> None:
         state.selected_sequence_position = position
         placement = state.session.placement_at(position)
         state.selected_placement_id = placement.id if placement is not None else None
         render_workspace.refresh()
+        focus_sequence_selection(focus_chunks)
 
     def open_selected_placement() -> None:
         placement = (
@@ -1483,6 +1563,7 @@ def index() -> None:
         render_header.refresh()
         render_main_menu.refresh()
         render_workspace.refresh()
+        focus_sequence_selection()
 
     def request_delete_library_clip(clip_id: str) -> None:
         clip = state.session.clip_by_id(clip_id)
@@ -1529,6 +1610,7 @@ def index() -> None:
             state.save_status = "Select a sequence position first"
             render_header.refresh()
             render_workspace.refresh()
+            focus_sequence_selection()
             return
         placement = state.session.assign_to_sequence(
             state.selected_sequence_position,
@@ -1540,6 +1622,7 @@ def index() -> None:
         )
         render_header.refresh()
         render_workspace.refresh()
+        focus_sequence_selection()
 
     @ui.refreshable
     def render_header() -> None:
@@ -1650,6 +1733,15 @@ def index() -> None:
                 set_focus_screen_panel_intensity,
                 restore_appearance_defaults,
             )
+        if state.workspace in (Workspace.FINAL, Workspace.DRAFT):
+            ui.run_javascript(
+                """
+                requestAnimationFrame(() => {
+                  if (document.querySelector('.main-menu-panel.menu-open')) return;
+                  document.querySelector('.draft-page, .sequence-viewer')?.focus({preventScroll: true});
+                });
+                """
+            )
 
     @ui.refreshable
     def render_footer() -> None:
@@ -1694,7 +1786,9 @@ def index() -> None:
             else:
                 ui.element("div").classes("footer-actions footer-actions-empty")
             ui.label(
-                "Esc menu · arrows move · Enter choose · Left goes back"
+                "Tab/arrows positions · Enter choose/assign · Esc back/menu"
+                if state.workspace is Workspace.SEQUENCE
+                else "Esc menu · arrows move · Enter choose · Left goes back"
             ).classes("footer-shortcuts")
 
     with ui.column().classes("app-shell"):
