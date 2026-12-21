@@ -1,0 +1,730 @@
+/*
+ * Writer's Sketchbook prototype theme
+ *
+ * Change the variables in this first block to tune the writing appliance and
+ * writer pad without editing Python. Device-specific overrides live at the
+ * bottom of this file.
+ */
+:root {
+  /* Three-color display palette */
+  --surround: #43494a;
+  --bezel: #191b1a;
+  --ink: #252927;
+  --paper: #bfc0b7;
+  --accent: #858c78;
+  --line: #505651;
+  --muted: #6a7069;
+
+  /* Secondary focus-line screen */
+  --focus-screen-background: #aeb2a7;
+  --focus-screen-color: #202522;
+  --focus-screen-height: 3.4rem;
+  --focus-screen-bottom-gap: 8vh;
+
+  /* Virtual LCD frame */
+  --lcd-max-width: 1180px;
+  --lcd-height: calc(100dvh - 24px);
+  --lcd-margin: 12px;
+  --lcd-border-width: clamp(10px, 1.4vw, 22px);
+  --lcd-corner-radius: 10px;
+
+  /* Writer pad: primary controls */
+  --writer-pad-max-width: 80ch;
+  /* This height also controls how far below the typing area the focus screen sits. */
+  --writer-pad-min-height: 32vh;
+  --writer-pad-padding-inline: clamp(12px, 3vw, 36px);
+  --writer-pad-padding-block: clamp(10px, 2vw, 24px);
+  --writer-pad-background: var(--paper);
+  --writer-pad-color: var(--ink);
+  --interface-font-family: "Courier New", Courier, monospace;
+  --writer-font-family: Georgia, "Times New Roman", serif;
+  --writer-font-size: clamp(1rem, 1.8vw, 1.25rem);
+  --writer-line-height: 1.65;
+  --writer-letter-spacing: 0;
+
+  /* Shared workspace sizing */
+  --workspace-padding: clamp(18px, 4vw, 52px);
+  --sequence-tile-min-width: 150px;
+  --sequence-tile-min-height: 92px;
+  --control-height: 38px;
+  --file-pane-width: 250px;
+  --list-row-height: 36px;
+  --sequence-step-height: 82px;
+}
+
+html,
+body,
+#q-app {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surround);
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--interface-font-family);
+}
+
+.q-layout,
+.q-page-container,
+.q-page {
+  height: 100%;
+  min-height: 0 !important;
+  overflow: hidden;
+  background: var(--surround);
+}
+
+.app-shell {
+  box-sizing: border-box;
+  display: flex;
+  width: min(var(--lcd-max-width), calc(100vw - (2 * var(--lcd-margin))));
+  height: var(--lcd-height);
+  min-height: 0;
+  max-height: var(--lcd-height);
+  margin: var(--lcd-margin) auto;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: var(--lcd-border-width) solid var(--bezel);
+  border-radius: var(--lcd-corner-radius);
+  background: var(--paper);
+  box-shadow: 0 0 0 1px #6a706f;
+}
+
+.app-header,
+.app-footer,
+.workspace-nav {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  align-items: center;
+  gap: 8px;
+  border-color: var(--line);
+}
+
+.app-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.save-status {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.main-menu-panel {
+  display: flex;
+  width: 100%;
+  padding: 8px 14px;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--paper);
+  opacity: 0.62;
+  transition: opacity 100ms linear, background 100ms linear;
+  flex: 0 0 auto;
+}
+
+.main-menu-panel.console-active,
+.main-menu-panel:focus-within {
+  color: var(--ink);
+  background: var(--focus-screen-background);
+  opacity: 1;
+}
+
+.main-menu-title {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.main-menu-actions {
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.main-menu-actions .workspace-button {
+  min-width: 92px;
+}
+
+.main-menu-actions .main-command:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.workspace-nav {
+  border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.workspace-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.app-footer {
+  margin-top: auto;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.workspace-button {
+  min-height: var(--control-height);
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--ink);
+  background: transparent;
+}
+
+.workspace-button .q-btn__content,
+.sequence-tile .q-btn__content {
+  color: inherit !important;
+}
+
+.workspace-button.active,
+.workspace-button:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.workspace-button.active .q-btn__content {
+  color: var(--paper) !important;
+}
+
+.workspace {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: var(--workspace-padding);
+  gap: 18px;
+  overflow: hidden;
+}
+
+.workspace-title {
+  margin: 0;
+  font-size: clamp(1rem, 2vw, 1.35rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.project-workspace {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.project-panel-title,
+.project-status {
+  color: var(--muted);
+  font-size: 0.9rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.project-command-list,
+.project-list {
+  width: min(100%, var(--file-pane-width));
+  align-items: stretch;
+  gap: 4px;
+}
+
+.project-list {
+  min-height: 0;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.project-command-list .workspace-button,
+.project-list .workspace-button {
+  width: 100%;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--line);
+}
+
+.project-name-entry {
+  width: min(100%, 34rem);
+  border-bottom: 2px solid var(--line);
+}
+
+.project-name-entry input {
+  color: var(--ink) !important;
+  font-family: var(--interface-font-family);
+  font-size: 1.15rem;
+}
+
+.writer-heading,
+.workspace-controls {
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.writer-actions,
+.workspace-controls {
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-controls {
+  justify-content: flex-start;
+}
+
+.viewer-count,
+.dictation-status {
+  color: var(--muted);
+  font-family: var(--interface-font-family);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+}
+
+.empty-workspace,
+.title-capture {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.empty-message,
+.title-instruction {
+  color: var(--muted);
+}
+
+.title-entry {
+  width: min(100%, 42rem);
+  border-bottom: 2px solid var(--line);
+}
+
+.title-entry input {
+  color: var(--ink) !important;
+  font-family: var(--interface-font-family);
+  font-size: clamp(1.2rem, 3vw, 2rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.title-entry .q-field__control::before,
+.title-entry .q-field__control::after {
+  border: 0 !important;
+}
+
+/* The writer pad itself. Quasar supplies the nested q-field elements. */
+.writer-pad {
+  width: min(100%, var(--writer-pad-max-width));
+  margin: 0 auto;
+  padding: var(--writer-pad-padding-block) var(--writer-pad-padding-inline);
+  background: var(--writer-pad-background);
+}
+
+.writer-pad .q-field__control,
+.writer-pad .q-field__native {
+  min-height: var(--writer-pad-min-height) !important;
+}
+
+.writer-pad textarea {
+  color: var(--writer-pad-color) !important;
+  font-family: var(--writer-font-family);
+  font-size: var(--writer-font-size);
+  line-height: var(--writer-line-height);
+  letter-spacing: var(--writer-letter-spacing);
+  caret-color: var(--writer-pad-color);
+  resize: none !important;
+}
+
+.writer-pad textarea::selection {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.writer-pad textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.writer-pad .q-field__control::before,
+.writer-pad .q-field__control::after {
+  border: 0 !important;
+}
+
+/* Narrow drafting display beneath the main writing page. */
+.focus-screen {
+  width: min(100%, var(--writer-pad-max-width));
+  min-height: var(--focus-screen-height);
+  margin: auto auto var(--focus-screen-bottom-gap);
+  padding: 10px 14px;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--focus-screen-color);
+  background: var(--focus-screen-background);
+}
+
+.focus-screen-prompt {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.focus-screen-line {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-family: var(--writer-font-family);
+  font-size: var(--writer-font-size);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-column {
+  width: min(100%, var(--writer-pad-max-width));
+  margin: 0 auto;
+  color: var(--writer-pad-color);
+  font-family: var(--writer-font-family);
+  font-size: var(--writer-font-size);
+  line-height: var(--writer-line-height);
+}
+
+.final-text {
+  white-space: pre-wrap;
+}
+
+.sequence-viewer {
+  width: min(100%, var(--writer-pad-max-width));
+  min-height: 0;
+  flex: 1 1 auto;
+  margin: 0 auto;
+  gap: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+}
+
+.viewer-section {
+  width: 100%;
+  padding: clamp(14px, 3vw, 28px) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.viewer-section-title {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.viewer-section-body {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.draft-page {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: clamp(12px, 3vw, 30px) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+}
+
+.sequence-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns:
+    repeat(auto-fit, minmax(var(--sequence-tile-min-width), 1fr));
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.library-workspace {
+  min-height: 0;
+}
+
+.library-browser {
+  display: grid;
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: min(38%, var(--file-pane-width)) minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+.library-file-list {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-right: 1px solid var(--line);
+  scrollbar-color: var(--muted) var(--paper);
+  scrollbar-width: thin;
+}
+
+.library-pane-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--paper);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.library-file {
+  width: 100%;
+  min-height: var(--list-row-height);
+  padding: 7px 10px;
+  justify-content: flex-start;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+
+.library-file .q-btn__content {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-file.selected,
+.library-file:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.library-preview {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(14px, 3vw, 30px);
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.library-preview-heading {
+  flex: 0 0 auto;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.library-preview-body {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  padding-top: 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+}
+
+.sequence-step-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.sequence-step {
+  min-width: 0;
+  min-height: var(--sequence-step-height);
+  padding: 10px;
+  justify-content: flex-start;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+
+.sequence-step .q-btn__content {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sequence-step.empty,
+.sequence-step.empty.disabled {
+  color: var(--muted) !important;
+  background: transparent !important;
+  opacity: 0.55 !important;
+}
+
+.sequence-step.empty.selected {
+  color: var(--paper) !important;
+  background: var(--ink) !important;
+  opacity: 1 !important;
+}
+
+.sequence-step.selected,
+.sequence-step:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 3px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.sequence-controls {
+  margin-bottom: 14px;
+}
+
+.file-viewer-title {
+  margin-top: 6px;
+}
+
+.project-file-viewer {
+  display: flex;
+  width: min(100%, var(--file-pane-width));
+  max-height: min(42vh, 480px);
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  scrollbar-color: var(--muted) var(--paper);
+  scrollbar-width: thin;
+}
+
+.project-file {
+  width: 100%;
+  min-width: 100%;
+  min-height: var(--list-row-height);
+  padding: 7px 10px;
+  justify-content: flex-start;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+
+.project-file .q-btn__content {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-file.selected,
+.project-file:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 3px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.sequence-tile {
+  min-height: var(--sequence-tile-min-height);
+  margin: 0;
+  padding: 12px;
+  justify-content: flex-start;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+
+.sequence-tile:focus-visible {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 3px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.sequence-tile.selected {
+  color: var(--paper);
+  background: var(--ink);
+  outline: 3px solid var(--accent);
+  outline-offset: -4px;
+}
+
+/* Phone in landscape: let the virtual LCD consume the physical display. */
+@media (max-width: 900px) and (orientation: landscape) {
+  :root {
+    --lcd-max-width: 100vw;
+    --lcd-height: 100dvh;
+    --lcd-margin: 0px;
+    --lcd-border-width: 0px;
+    --lcd-corner-radius: 0px;
+    --workspace-padding: 14px;
+    --writer-pad-max-width: 72ch;
+    --writer-pad-min-height: 36vh;
+    --focus-screen-height: 3rem;
+    --focus-screen-bottom-gap: 2vh;
+    --sequence-tile-min-width: 120px;
+    --sequence-tile-min-height: 66px;
+  }
+}
+
+@media (max-width: 600px) {
+  :root {
+    --control-height: 34px;
+    --file-pane-width: 190px;
+    --list-row-height: 34px;
+    --sequence-step-height: 60px;
+    --workspace-padding: 12px;
+  }
+}
+
+/* Tablet portrait: use a taller, slightly narrower writing column. */
+@media (orientation: portrait) {
+  :root {
+    --writer-pad-max-width: 68ch;
+    --writer-pad-min-height: 42vh;
+    --focus-screen-bottom-gap: 10vh;
+  }
+}
+

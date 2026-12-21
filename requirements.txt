@@ -1,0 +1,2 @@
+# Writer's Sketchbook prototype UI (requires Python 3.11 or newer)
+nicegui==4.2.0
