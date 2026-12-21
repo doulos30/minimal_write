@@ -41,7 +41,9 @@ class Workspace(Enum):
     PROJECT = "Project"
     WRITE = "Write"
     LIBRARY = "Library"
+    PAGES = "Pages"
     SEQUENCE = "Sequence"
+    PAGE_SEQUENCE = "Page Sequence"
     FINAL = "Sequence View"
     DRAFT = "Draft View"
     PREFERENCES = "Preferences"
@@ -51,10 +53,12 @@ WORKSPACE_SHORTCUTS = {
     0: Workspace.PROJECT,
     1: Workspace.WRITE,
     2: Workspace.LIBRARY,
-    3: Workspace.SEQUENCE,
-    4: Workspace.FINAL,
-    5: Workspace.DRAFT,
-    6: Workspace.PREFERENCES,
+    3: Workspace.PAGES,
+    4: Workspace.SEQUENCE,
+    5: Workspace.PAGE_SEQUENCE,
+    6: Workspace.FINAL,
+    7: Workspace.DRAFT,
+    8: Workspace.PREFERENCES,
 }
 
 
@@ -66,6 +70,10 @@ class PageState:
     selected_placement_id: str | None = None
     selected_sequence_position: int | None = None
     selected_library_clip_id: str | None = None
+    selected_page_id: str | None = None
+    selected_page_position: int | None = None
+    page_panel: str = "list"
+    naming_sequence_page: bool = False
     save_status: str = "Closed"
     project: Project | None = None
     project_panel: str = "menu"
@@ -225,12 +233,32 @@ def _sequence_workspace(
     open_selected: Callable[[], None],
     remove_selected: Callable[[], None],
     assign_clip: Callable[[str], None],
+    finish_name: Callable[[str], None],
+    cancel_name: Callable[[], None],
 ) -> None:
     session = state.session
+    page = session.active_page
     with ui.column().classes("workspace"):
-        ui.label("12-Step Sequence").classes("workspace-title")
+        with ui.row().classes("writer-heading"):
+            ui.label("12-Step Sequence").classes("workspace-title")
+            if state.project is not None and page is not None:
+                ui.label(page.title).classes("project-status")
         if state.project is None:
             ui.label("Open a project to use its sequence.").classes("empty-message")
+            return
+        if page is None:
+            ui.label("Create a page in Pages to use its sequence.").classes("empty-message")
+            return
+
+        if state.naming_sequence_page:
+            ui.label("Name this page").classes("project-panel-title")
+            name = ui.input(value=page.title).props(
+                "autofocus borderless"
+            ).classes("project-name-entry")
+            name.on("keydown.enter", lambda: finish_name(name.value or ""))
+            with ui.row().classes("workspace-controls"):
+                _control_button("Save Name", lambda: finish_name(name.value or ""))
+                _control_button("Cancel", cancel_name)
             return
 
         with ui.element("div").classes("sequence-step-grid"):
@@ -288,6 +316,139 @@ def _sequence_workspace(
                     )
         else:
             ui.label("This project has no chunks yet.").classes("empty-message")
+
+
+def _pages_workspace(
+    state: PageState,
+    open_page: Callable[[str], None],
+    finish_name: Callable[[str], None],
+    cancel_name: Callable[[], None],
+) -> None:
+    session = state.session
+    with ui.column().classes("workspace"):
+        ui.label("Pages").classes("workspace-title")
+        if state.project is None:
+            ui.label("Open a project to manage its pages.").classes("empty-message")
+            return
+        selected = session.page_by_id(state.selected_page_id) or session.active_page
+        state.selected_page_id = selected.id if selected is not None else None
+
+        if state.page_panel != "list":
+            ui.label("Name new page" if state.page_panel == "new" else "Rename page").classes(
+                "project-panel-title"
+            )
+            name = ui.input(
+                value="" if state.page_panel == "new" or selected is None else selected.title,
+                placeholder=f"Page {len(session.pages) + 1}",
+            ).props("autofocus borderless").classes("project-name-entry")
+            name.on("keydown.enter", lambda: finish_name(name.value or ""))
+            with ui.row().classes("workspace-controls"):
+                _control_button("Save Name", lambda: finish_name(name.value or ""))
+                _control_button("Back", cancel_name)
+            return
+
+        if selected is None:
+            ui.label("No saved pages. Use New Page to create one.").classes("empty-message")
+            return
+
+        buttons: dict[str, ui.button] = {}
+
+        def select_page(page_id: str) -> None:
+            previous = buttons.get(state.selected_page_id)
+            if previous is not None:
+                previous.classes(remove="selected")
+            state.selected_page_id = page_id
+            buttons[page_id].classes(add="selected")
+
+        def edit_page(page_id: str) -> None:
+            state.selected_page_id = page_id
+            open_page(page_id)
+
+        with ui.column().classes("page-library-list"):
+            for page in session.pages:
+                classes = "library-file page-library-file"
+                if page.id == selected.id:
+                    classes += " selected"
+                button = ui.button(
+                    f"{page.title} · {len(page.placements)}/12",
+                    on_click=lambda page_id=page.id: select_page(page_id),
+                ).props("flat no-caps").classes(classes)
+                buttons[page.id] = button
+                button.on(
+                    "keydown.enter.prevent.stop",
+                    lambda page_id=page.id: edit_page(page_id),
+                    js_handler="event => { if (!event.repeat) emit(); }",
+                )
+        ui.run_javascript(
+            """
+            requestAnimationFrame(() => {
+              if (document.querySelector('.main-menu-panel.menu-open')) return;
+              document.querySelector('.page-library-file.selected')?.focus();
+            });
+            """
+        )
+
+
+def _page_sequence_workspace(
+    state: PageState,
+    select_position: Callable[[int, bool], None],
+    open_selected: Callable[[], None],
+    clear_selected: Callable[[], None],
+    assign_page: Callable[[str], None],
+) -> None:
+    session = state.session
+    with ui.column().classes("workspace"):
+        with ui.row().classes("writer-heading"):
+            ui.label("Page Sequence").classes("workspace-title")
+            if state.project is not None:
+                ui.label(f"{len(session.manuscript)}/100 positions").classes("viewer-count")
+        if state.project is None:
+            ui.label("Open a project to arrange its pages.").classes("empty-message")
+            return
+        with ui.element("div").classes("page-sequence-browser"):
+            with ui.column().classes("page-sequence-pane"):
+                ui.label("Page Positions").classes("workspace-title file-viewer-title")
+                with ui.element("div").classes("sequence-step-grid page-sequence-list"):
+                    for position in range(100):
+                        page = session.page_by_id(session.manuscript.get(position))
+                        classes = "sequence-step page-sequence-step"
+                        if page is None:
+                            classes += " empty"
+                        if position == state.selected_page_position:
+                            classes += " selected"
+                        button = ui.button(
+                            f"{position + 1:03d}  {page.title if page else '—'}",
+                            on_click=lambda selected=position: select_position(selected, False),
+                        ).props("flat no-caps").classes(classes)
+                        button.on(
+                            "keydown.enter.prevent.stop",
+                            lambda selected=position: select_position(selected, True),
+                            js_handler="event => { if (!event.repeat) emit(); }",
+                        )
+                occupied = state.selected_page_position in session.manuscript
+                with ui.row().classes("workspace-controls"):
+                    _control_button("Open Page", open_selected, disabled=not occupied)
+                    _control_button("Clear Position", clear_selected, disabled=not occupied)
+            with ui.column().classes("page-sequence-pane"):
+                ui.label(f"Saved Pages ({len(session.pages)})").classes(
+                    "workspace-title file-viewer-title"
+                )
+                with ui.element("div").classes("project-file-viewer page-source-list"):
+                    if not session.pages:
+                        ui.label("No saved pages").classes("empty-message")
+                    for page in session.pages:
+                        classes = "project-file"
+                        if page.id == state.selected_page_id:
+                            classes += " selected"
+                        button = ui.button(
+                            page.title,
+                            on_click=lambda page_id=page.id: assign_page(page_id),
+                        ).props("flat no-caps").classes(classes)
+                        button.on(
+                            "keydown.enter.prevent.stop",
+                            lambda page_id=page.id: assign_page(page_id),
+                            js_handler="event => { if (!event.repeat) emit(); }",
+                        )
 
 
 def _library_workspace(state: PageState, open_clip: Callable[[str], None]) -> None:
@@ -386,21 +547,29 @@ def _final_workspace(state: PageState, export_sequence: Callable[[], None]) -> N
                 _control_button(
                     "Export", export_sequence, disabled=not bool(compiled_text)
                 )
-        if not sequenced_clips:
-            ui.label("The sequence is empty.").classes("empty-message")
+        if state.project is None or not state.session.manuscript:
+            ui.label("The page sequence is empty.").classes("empty-message")
             return
         with ui.column().props(
             'tabindex=0 role=region aria-label="Sequence text"'
         ).classes("sequence-viewer"):
-            for position, clip in enumerate(sequenced_clips, start=1):
-                with ui.element("section").classes("viewer-section"):
-                    ui.label(f"{position:02d}  {clip.title}").classes(
-                        "viewer-section-title"
-                    )
-                    ui.label(clip.body or "Empty chunk").classes(
-                        "reading-column viewer-section-body"
-                        + (" empty-message" if not clip.body else "")
-                    )
+            for position, page_id in sorted(state.session.manuscript.items()):
+                page = state.session.page_by_id(page_id)
+                if page is None:
+                    continue
+                ui.label(f"{position + 1:03d}  {page.title}").classes("viewer-page-title")
+                clips = state.session.page_clips(page)
+                if not clips:
+                    ui.label("Empty page").classes("empty-message")
+                for chunk_position, clip in enumerate(clips, start=1):
+                    with ui.element("section").classes("viewer-section"):
+                        ui.label(f"{chunk_position:02d}  {clip.title}").classes(
+                            "viewer-section-title"
+                        )
+                        ui.label(clip.body or "Empty chunk").classes(
+                            "reading-column viewer-section-body"
+                            + (" empty-message" if not clip.body else "")
+                        )
 
 
 def _draft_workspace(state: PageState, export_sequence: Callable[[], None]) -> None:
@@ -1089,6 +1258,7 @@ def index() -> None:
 
           document.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
+              if (document.activeElement?.closest?.('.q-dialog')) return;
               event.preventDefault();
               event.stopPropagation();
               if (menuIsOpen()) {
@@ -1106,20 +1276,27 @@ def index() -> None:
             const inCommandMenu = menuIsOpen();
             if (!inCommandMenu) {
               const readingPage = document.querySelector('.draft-page, .sequence-viewer');
-              const library = document.querySelector('.library-file-list');
+              const library = document.querySelector('.library-file-list, .page-library-list');
               const project = document.querySelector('.project-workspace');
               const active = document.activeElement;
               const sequenceGrid = active?.closest?.('.sequence-step-grid');
               const chunkList = active?.closest?.('.project-file-viewer');
               if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                if (sequenceGrid && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+                const gridKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+                if (sequenceGrid?.classList.contains('page-sequence-list')) {
+                  gridKeys.push('PageUp', 'PageDown');
+                }
+                if (sequenceGrid && gridKeys.includes(event.key)) {
                   const steps = enabledButtons('.sequence-step-grid .sequence-step');
                   const index = steps.indexOf(active);
                   if (index >= 0) {
                     event.preventDefault();
                     const columns = getComputedStyle(sequenceGrid).gridTemplateColumns.split(' ').length;
+                    const visibleRows = Math.max(1, Math.floor(sequenceGrid.clientHeight / active.offsetHeight));
                     const offset = {
                       ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns,
+                      Home: -index, End: steps.length - 1 - index,
+                      PageUp: -visibleRows, PageDown: visibleRows,
                     }[event.key];
                     steps[Math.max(0, Math.min(steps.length - 1, index + offset))]?.focus();
                     return;
@@ -1160,7 +1337,7 @@ def index() -> None:
                 && !event.altKey && !event.ctrlKey && !event.metaKey
                 && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
               ) {
-                const files = enabledButtons('.library-file-list .library-file');
+                const files = enabledButtons('.library-file-list .library-file, .page-library-list .page-library-file');
                 if (!files.length) return;
                 event.preventDefault();
                 const current = files.indexOf(active);
@@ -1263,6 +1440,8 @@ def index() -> None:
         previous_workspace = state.workspace
         if workspace is previous_workspace and not force_refresh:
             return
+        if workspace is not Workspace.SEQUENCE:
+            state.naming_sequence_page = False
         if state.session.capturing_title and workspace is not Workspace.WRITE:
             state.session.finish_title()
         if workspace is not previous_workspace and remember:
@@ -1274,7 +1453,7 @@ def index() -> None:
             if state.selected_library_clip_id not in clip_ids:
                 state.selected_library_clip_id = clip_ids[0]
         refresh_all()
-        if workspace is Workspace.SEQUENCE:
+        if workspace in (Workspace.SEQUENCE, Workspace.PAGE_SEQUENCE):
             focus_sequence_selection()
 
     def return_to_previous_workspace() -> None:
@@ -1361,6 +1540,9 @@ def index() -> None:
         state.selected_library_clip_id = None
         state.selected_placement_id = None
         state.selected_sequence_position = None
+        state.selected_page_id = state.session.active_page_id
+        state.selected_page_position = None
+        state.page_panel = "list"
         state.project_panel = "menu"
         state.save_status = f"Project: {project.name}"
         refresh_all()
@@ -1381,6 +1563,9 @@ def index() -> None:
             None
         )
         state.selected_sequence_position = None
+        state.selected_page_id = state.session.active_page_id
+        state.selected_page_position = None
+        state.page_panel = "list"
         state.project_panel = "menu"
         state.save_status = f"Project: {project.name}"
         switch_workspace(Workspace.LIBRARY)
@@ -1406,6 +1591,9 @@ def index() -> None:
         state.selected_library_clip_id = None
         state.selected_placement_id = None
         state.selected_sequence_position = None
+        state.selected_page_id = None
+        state.selected_page_position = None
+        state.page_panel = "list"
         state.project_panel = "menu"
         state.save_status = f"Closed: {project_name}"
         refresh_all()
@@ -1534,6 +1722,130 @@ def index() -> None:
     def open_clip(clip_id: str) -> None:
         state.session.open_clip(clip_id)
         switch_workspace(Workspace.WRITE, force_refresh=True)
+
+    def open_saved_page(page_id: str) -> None:
+        if not state.session.open_page(page_id):
+            return
+        state.selected_page_id = page_id
+        state.selected_sequence_position = None
+        state.selected_placement_id = None
+        state.page_panel = "list"
+        state.naming_sequence_page = False
+        switch_workspace(Workspace.SEQUENCE, force_refresh=True)
+
+    def save_sequence_page() -> None:
+        page = state.session.active_page
+        if page is None or not state.session.save_active_page():
+            return
+        state.save_status = f"Saved page: {page.title}"
+        render_header.refresh()
+        focus_sequence_selection()
+
+    def begin_sequence_page_name() -> None:
+        if state.session.active_page is None:
+            return
+        state.naming_sequence_page = True
+        render_workspace.refresh()
+        render_footer.refresh()
+
+    def cancel_sequence_page_name() -> None:
+        state.naming_sequence_page = False
+        render_workspace.refresh()
+        render_footer.refresh()
+        focus_sequence_selection()
+
+    def finish_sequence_page_name(name: str) -> None:
+        page = state.session.active_page
+        if page is None:
+            return
+        state.session.rename_page(page.id, name)
+        state.save_status = f"Saved page: {page.title}"
+        render_header.refresh()
+        cancel_sequence_page_name()
+
+    def open_selected_saved_page() -> None:
+        if state.selected_page_id is not None:
+            open_saved_page(state.selected_page_id)
+
+    def begin_page_name(mode: str) -> None:
+        state.page_panel = mode
+        render_workspace.refresh()
+        render_footer.refresh()
+
+    def cancel_page_name() -> None:
+        begin_page_name("list")
+
+    def finish_page_name(name: str) -> None:
+        if state.page_panel == "new":
+            page = state.session.create_page(name)
+            state.save_status = f"Page: {page.title}"
+            open_saved_page(page.id)
+        elif state.page_panel == "rename" and state.selected_page_id is not None:
+            state.session.rename_page(state.selected_page_id, name)
+            cancel_page_name()
+
+    def request_delete_page() -> None:
+        page = state.session.page_by_id(state.selected_page_id)
+        if page is None:
+            return
+        dialog = ui.dialog()
+        with dialog, ui.card().classes("delete-chunk-dialog"):
+            ui.label("Delete page?").classes("workspace-title")
+            ui.label(page.title).classes("delete-chunk-name")
+            ui.label(
+                "This permanently removes the page and its references from Page Sequence. "
+                "All source chunks remain in Library."
+            ).classes("delete-chunk-warning")
+            with ui.row().classes("delete-chunk-actions"):
+                _control_button("Cancel", dialog.close)
+
+                def confirm_delete() -> None:
+                    was_active = state.session.active_page_id == page.id
+                    if state.session.delete_page(page.id):
+                        state.selected_page_id = state.session.active_page_id
+                        if was_active:
+                            state.selected_sequence_position = None
+                            state.selected_placement_id = None
+                        state.save_status = f"Deleted page: {page.title}"
+                        dialog.close()
+                        refresh_all()
+                    else:
+                        dialog.close()
+
+                _control_button("Delete Page", confirm_delete)
+        dialog.open()
+
+    def select_page_position(position: int, focus_pages: bool) -> None:
+        state.selected_page_position = position
+        render_workspace.refresh()
+        focus_sequence_selection(focus_pages)
+
+    def assign_page_position(page_id: str) -> None:
+        position = state.selected_page_position
+        if position is None:
+            state.save_status = "Select a page position first"
+        else:
+            state.session.assign_page(position, page_id)
+            state.selected_page_id = page_id
+            state.save_status = f"Page position {position + 1:03d} assigned"
+        render_header.refresh()
+        render_workspace.refresh()
+        focus_sequence_selection()
+
+    def clear_selected_page_position() -> None:
+        position = state.selected_page_position
+        if position is None or position not in state.session.manuscript:
+            return
+        state.session.clear_page_position(position)
+        state.save_status = f"Page position {position + 1:03d} cleared"
+        render_header.refresh()
+        render_workspace.refresh()
+        focus_sequence_selection()
+
+    def open_selected_page_position() -> None:
+        page_id = state.session.manuscript.get(state.selected_page_position)
+        if page_id is not None:
+            open_saved_page(page_id)
 
     def select_sequence_position(position: int, focus_chunks: bool) -> None:
         state.selected_sequence_position = position
@@ -1705,6 +2017,18 @@ def index() -> None:
                 open_selected_placement,
                 remove_selected_placement,
                 assign_sequence_clip,
+                finish_sequence_page_name,
+                cancel_sequence_page_name,
+            )
+        elif state.workspace is Workspace.PAGES:
+            _pages_workspace(state, open_saved_page, finish_page_name, cancel_page_name)
+        elif state.workspace is Workspace.PAGE_SEQUENCE:
+            _page_sequence_workspace(
+                state,
+                select_page_position,
+                open_selected_page_position,
+                clear_selected_page_position,
+                assign_page_position,
             )
         elif state.workspace is Workspace.LIBRARY:
             _library_workspace(state, open_clip)
@@ -1783,11 +2107,29 @@ def index() -> None:
                         request_delete_selected_library_chunk,
                         disabled=state.selected_library_clip_id is None,
                     )
+            elif state.workspace is Workspace.PAGES and state.page_panel == "list":
+                with ui.row().classes("footer-actions"):
+                    _control_button(
+                        "New Page", lambda: begin_page_name("new"), disabled=state.project is None
+                    )
+                    _control_button(
+                        "Open Page", open_selected_saved_page, disabled=state.selected_page_id is None
+                    )
+                    _control_button(
+                        "Rename", lambda: begin_page_name("rename"), disabled=state.selected_page_id is None
+                    )
+                    _control_button(
+                        "Delete Page", request_delete_page, disabled=state.selected_page_id is None
+                    )
+            elif state.workspace is Workspace.SEQUENCE and not state.naming_sequence_page:
+                with ui.row().classes("footer-actions"):
+                    _control_button("Save Page", save_sequence_page, disabled=state.project is None or state.session.active_page is None)
+                    _control_button("Name Page", begin_sequence_page_name, disabled=state.project is None or state.session.active_page is None)
             else:
                 ui.element("div").classes("footer-actions footer-actions-empty")
             ui.label(
                 "Tab/arrows positions · Enter choose/assign · Esc back/menu"
-                if state.workspace is Workspace.SEQUENCE
+                if state.workspace in (Workspace.SEQUENCE, Workspace.PAGE_SEQUENCE)
                 else "Esc menu · arrows move · Enter choose · Left goes back"
             ).classes("footer-shortcuts")
 

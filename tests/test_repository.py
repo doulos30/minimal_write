@@ -1,5 +1,6 @@
 """SQLite persistence and application-session tests."""
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -154,6 +155,139 @@ class PersistenceTests(unittest.TestCase):
 
         self.assertFalse(session.delete_clip("missing"))
         self.assertIsNotNone(session.clip_by_id(clip.id))
+
+    def test_pages_are_independent_and_manuscript_resolves_slots_in_order(self) -> None:
+        session = WritingSession(self.repository)
+        first_page = session.active_page
+        first = session.create_chunk()
+        session.update_body("First body")
+        session.finish_title()
+        session.assign_to_sequence(11, first.id)
+
+        second_page = session.create_page("Second page")
+        self.assertEqual(session.placements, [])
+        second = session.create_chunk()
+        session.update_body("Second body")
+        session.finish_title()
+        session.assign_to_sequence(0, second.id)
+        self.assertEqual(session.compiled_text(), "First body")
+        session.assign_page(3, second_page.id)
+        session.assign_page(99, first_page.id)
+        session.clear_page_position(0)
+        self.assertEqual(session.compiled_text(), "Second body\n\nFirst body")
+
+        reloaded = WritingSession(self.repository)
+        self.assertEqual(reloaded.manuscript, {3: second_page.id, 99: first_page.id})
+        self.assertEqual(reloaded.compiled_text(), "Second body\n\nFirst body")
+        reloaded.open_page(second_page.id)
+        self.assertEqual(reloaded.placement_at(0).clip_id, second.id)
+        reloaded.open_page(first_page.id)
+        self.assertEqual(reloaded.placement_at(11).clip_id, first.id)
+
+    def test_repeated_page_references_and_source_edits(self) -> None:
+        session = WritingSession(self.repository)
+        page = session.active_page
+        clip = session.create_chunk()
+        session.update_body("Original")
+        session.finish_title()
+        session.assign_to_sequence(0, clip.id)
+        session.assign_page(99, page.id)
+        session.update_body("Revised")
+        self.assertEqual(session.compiled_text(), "Revised\n\nRevised")
+        session.clear_page_position(0)
+        self.assertEqual(session.compiled_text(), "Revised")
+        self.assertIsNotNone(session.page_by_id(page.id))
+        with self.assertRaisesRegex(ValueError, "Invalid page sequence position"):
+            session.assign_page(100, page.id)
+        with self.assertRaisesRegex(ValueError, "Unknown page"):
+            session.assign_page(1, "missing")
+
+    def test_deleting_chunk_removes_references_from_every_page(self) -> None:
+        session = WritingSession(self.repository)
+        first_page = session.active_page
+        clip = session.create_chunk()
+        session.assign_to_sequence(2, clip.id)
+        second_page = session.create_page("Other")
+        session.assign_to_sequence(5, clip.id)
+        session.assign_page(10, second_page.id)
+        session.delete_clip(clip.id)
+        self.assertEqual(first_page.placements, [])
+        self.assertEqual(second_page.placements, [])
+        reloaded = WritingSession(self.repository)
+        self.assertTrue(all(not page.placements for page in reloaded.pages))
+        self.assertEqual(reloaded.compiled_text(), "")
+
+    def test_delete_page_removes_all_page_references_and_preserves_chunks(self) -> None:
+        session = WritingSession(self.repository)
+        first_page = session.active_page
+        clip = session.create_chunk()
+        session.update_body("Keep this source")
+        session.finish_title()
+        session.assign_to_sequence(0, clip.id)
+        session.assign_page(99, first_page.id)
+        second_page = session.create_page("Keep page")
+        session.assign_to_sequence(0, clip.id)
+        session.assign_page(3, second_page.id)
+
+        self.assertTrue(session.delete_page(first_page.id))
+        self.assertEqual(session.manuscript, {3: second_page.id})
+        self.assertEqual(session.compiled_text(), "Keep this source")
+        self.assertIsNotNone(session.clip_by_id(clip.id))
+        reloaded = WritingSession(self.repository)
+        self.assertEqual(reloaded.manuscript, {3: second_page.id})
+        self.assertEqual([page.id for page in reloaded.pages], [second_page.id])
+        self.assertTrue(reloaded.delete_page(second_page.id))
+        self.assertFalse(reloaded.delete_page("missing"))
+
+        empty = WritingSession(self.repository)
+        self.assertEqual(empty.pages, [])
+        self.assertIsNone(empty.active_page)
+        self.assertEqual(empty.manuscript, {})
+        self.assertIsNotNone(empty.clip_by_id(clip.id))
+        self.assertFalse(empty.save_active_page())
+        replacement = empty.create_page("Fresh")
+        self.assertEqual(empty.active_page.id, replacement.id)
+        empty.assign_to_sequence(11, clip.id)
+        empty.rename_page(replacement.id, "Renamed")
+        self.assertTrue(empty.save_active_page())
+        self.assertEqual(WritingSession(self.repository).active_page.title, "Renamed")
+
+    def test_legacy_sequence_migrates_to_first_page_without_losing_gaps(self) -> None:
+        database_path = Path(self.temporary_directory.name) / "legacy.db"
+        with sqlite3.connect(database_path) as connection:
+            connection.executescript("""
+                CREATE TABLE clips (id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    body TEXT NOT NULL, created_order INTEGER NOT NULL);
+                CREATE TABLE sequence_placements (position INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL UNIQUE, clip_id TEXT NOT NULL,
+                    FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE);
+                INSERT INTO clips VALUES ('a', 'Original', 'Original body', 1);
+                INSERT INTO sequence_placements VALUES (2, 'old-a', 'a');
+                INSERT INTO sequence_placements VALUES (11, 'old-b', 'a');
+            """)
+        connection.close()
+
+        repository = SQLiteRepository(database_path)
+        try:
+            session = WritingSession(repository)
+            page = session.active_page
+            self.assertEqual([p.title for p in session.pages], ["Page 1"])
+            self.assertEqual(session.manuscript, {0: page.id})
+            self.assertEqual([(p.position, p.id) for p in page.placements], [(2, "old-a"), (11, "old-b")])
+            self.assertEqual(session.compiled_text(), "Original body\n\nOriginal body")
+            session.create_page("New page")
+            session.rename_page(page.id, "Migrated page")
+        finally:
+            repository.close()
+
+        repository = SQLiteRepository(database_path)
+        try:
+            reloaded = WritingSession(repository)
+            self.assertEqual([p.title for p in reloaded.pages], ["Migrated page", "New page"])
+            self.assertEqual(reloaded.manuscript, {0: page.id})
+            self.assertEqual(reloaded.compiled_text(), "Original body\n\nOriginal body")
+        finally:
+            repository.close()
 
 if __name__ == "__main__":
     unittest.main()

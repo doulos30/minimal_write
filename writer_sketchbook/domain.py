@@ -38,6 +38,15 @@ class Placement:
 
 
 @dataclass(slots=True)
+class Page:
+    """A named arrangement of up to twelve source chunk references."""
+
+    title: str = "Page 1"
+    placements: list[Placement] = field(default_factory=list)
+    id: str = field(default_factory=new_id)
+
+
+@dataclass(slots=True)
 class Chunk:
     """An ordered group of references shown in the reusable sequencer."""
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Protocol
 
-from writer_sketchbook.domain import Clip, Placement
+from writer_sketchbook.domain import Clip, Page, Placement
 
 
 class Repository(Protocol):
@@ -17,9 +17,16 @@ class Repository(Protocol):
 
     def delete_clip(self, clip_id: str) -> None: ...
 
-    def load_sequence(self) -> list[Placement]: ...
+    def list_pages(self) -> list[Page]: ...
 
-    def save_sequence(self, placements: list[Placement]) -> None: ...
+    def save_page(self, page: Page) -> None: ...
+
+    def delete_page(self, page_id: str) -> None: ...
+
+    def load_manuscript(self) -> dict[int, str]: ...
+
+    def save_manuscript(self, placements: dict[int, str]) -> None: ...
+
 
 class SQLiteRepository:
     """Store writing locally in a small, transaction-backed SQLite database."""
@@ -35,6 +42,12 @@ class SQLiteRepository:
 
     def _create_schema(self) -> None:
         with self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            existing_tables = {
+                row[0] for row in self._connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
             self._connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS clips (
@@ -47,14 +60,54 @@ class SQLiteRepository:
             )
             self._connection.execute(
                 """
-                CREATE TABLE IF NOT EXISTS sequence_placements (
-                    position INTEGER PRIMARY KEY,
+                CREATE TABLE IF NOT EXISTS pages (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_order INTEGER NOT NULL
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS page_placements (
+                    page_id TEXT NOT NULL,
+                    position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 11),
                     id TEXT NOT NULL UNIQUE,
                     clip_id TEXT NOT NULL,
+                    PRIMARY KEY (page_id, position),
+                    FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE,
                     FOREIGN KEY (clip_id) REFERENCES clips(id) ON DELETE CASCADE
                 )
                 """
             )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS manuscript_pages (
+                    position INTEGER PRIMARY KEY CHECK(position BETWEEN 0 AND 99),
+                    page_id TEXT NOT NULL,
+                    FOREIGN KEY (page_id) REFERENCES pages(id) ON DELETE CASCADE
+                )
+                """
+            )
+            if "pages" not in existing_tables:
+                # Migrate the original sequence into Page 1, retaining its table.
+                page = Page()
+                self._connection.execute(
+                    "INSERT INTO pages (id, title, created_order) VALUES (?, ?, 1)",
+                    (page.id, page.title),
+                )
+                if "sequence_placements" in existing_tables:
+                    self._connection.execute(
+                        """
+                        INSERT INTO page_placements (page_id, position, id, clip_id)
+                        SELECT ?, position, id, clip_id FROM sequence_placements
+                        """,
+                        (page.id,),
+                    )
+                self._connection.execute(
+                    "INSERT INTO manuscript_pages (position, page_id) VALUES (0, ?)",
+                    (page.id,),
+                )
 
     def list_clips(self) -> list[Clip]:
         with self._lock:
@@ -83,32 +136,80 @@ class SQLiteRepository:
         with self._lock, self._connection:
             self._connection.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
 
-    def load_sequence(self) -> list[Placement]:
+    def list_pages(self) -> list[Page]:
         with self._lock:
-            rows = self._connection.execute(
+            pages = [
+                Page(id=row[0], title=row[1])
+                for row in self._connection.execute(
+                    "SELECT id, title FROM pages ORDER BY created_order"
+                )
+            ]
+            by_id = {page.id: page for page in pages}
+            for page_id, position, placement_id, clip_id in self._connection.execute(
                 """
-                SELECT position, id, clip_id
-                FROM sequence_placements
-                ORDER BY position
+                SELECT page_id, position, id, clip_id
+                FROM page_placements ORDER BY position
                 """
-            ).fetchall()
-        return [
-            Placement(position=row[0], id=row[1], clip_id=row[2]) for row in rows
-        ]
+            ):
+                by_id[page_id].placements.append(
+                    Placement(position=position, id=placement_id, clip_id=clip_id)
+                )
+            return pages
 
-    def save_sequence(self, placements: list[Placement]) -> None:
+    def save_page(self, page: Page) -> None:
         with self._lock, self._connection:
-            self._connection.execute("DELETE FROM sequence_placements")
+            next_order = self._connection.execute(
+                "SELECT COALESCE(MAX(created_order), 0) + 1 FROM pages"
+            ).fetchone()[0]
+            self._connection.execute(
+                """
+                INSERT INTO pages (id, title, created_order) VALUES (?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET title = excluded.title
+                """,
+                (page.id, page.title, next_order),
+            )
+            self._connection.execute(
+                "DELETE FROM page_placements WHERE page_id = ?", (page.id,)
+            )
             self._connection.executemany(
                 """
-                INSERT INTO sequence_placements (position, id, clip_id)
-                VALUES (?, ?, ?)
+                INSERT INTO page_placements (page_id, position, id, clip_id)
+                VALUES (?, ?, ?, ?)
                 """,
                 [
-                    (placement.position, placement.id, placement.clip_id)
-                    for placement in placements
+                    (page.id, placement.position, placement.id, placement.clip_id)
+                    for placement in page.placements
                 ],
             )
+
+    def delete_page(self, page_id: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM pages WHERE id = ?", (page_id,))
+
+    def load_manuscript(self) -> dict[int, str]:
+        with self._lock:
+            return dict(self._connection.execute(
+                "SELECT position, page_id FROM manuscript_pages ORDER BY position"
+            ))
+
+    def save_manuscript(self, placements: dict[int, str]) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM manuscript_pages")
+            self._connection.executemany(
+                "INSERT INTO manuscript_pages (position, page_id) VALUES (?, ?)",
+                sorted(placements.items()),
+            )
+
+    def load_sequence(self) -> list[Placement]:
+        """Compatibility access to the first page for the original sequencer."""
+        pages = self.list_pages()
+        return pages[0].placements if pages else []
+
+    def save_sequence(self, placements: list[Placement]) -> None:
+        pages = self.list_pages()
+        page = pages[0] if pages else Page()
+        page.placements = placements
+        self.save_page(page)
 
     def close(self) -> None:
         with self._lock:

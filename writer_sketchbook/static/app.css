@@ -179,7 +179,7 @@ body {
 .main-menu-surface {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
   width: min(100%, 540px);
   min-height: 0;
   padding: clamp(18px, 3vw, 32px);
@@ -576,6 +576,13 @@ body {
   text-transform: uppercase;
 }
 
+.viewer-page-title {
+  width: 100%;
+  padding: 18px 0 8px;
+  border-bottom: 2px solid var(--line);
+  font-weight: 700;
+}
+
 .viewer-section-body {
   margin: 0;
   white-space: pre-wrap;
@@ -930,6 +937,55 @@ body {
   margin-bottom: 14px;
 }
 
+.page-library-list {
+  width: min(100%, var(--file-pane-width));
+  min-height: 0;
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  border-inline: 1px solid var(--line);
+}
+
+.page-sequence-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  gap: 18px;
+  overflow: hidden;
+}
+
+.page-sequence-pane {
+  min-height: 0;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.page-sequence-list {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: min-content;
+  align-content: start;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.page-sequence-step {
+  min-height: var(--list-row-height);
+  padding-block: 5px;
+}
+
+.page-sequence-browser .page-source-list {
+  width: 100%;
+  max-height: none;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
 .file-viewer-title {
   margin-top: 6px;
 }
@@ -1046,6 +1102,12 @@ body {
 
   .theme-controls {
     grid-template-columns: 1fr;
+  }
+
+  .page-sequence-browser {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
   }
 
   .main-menu-panel {
